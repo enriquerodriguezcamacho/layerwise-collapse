@@ -57,6 +57,34 @@ def effective_rank(Z: torch.Tensor, center: bool = False) -> float:
     return torch.exp(-(p * p.log()).sum()).item()
 
 
+def dataset_entropy(reps: torch.Tensor, alpha: float = 1.0, normalize: bool = True) -> float:
+    """Entropía de dataset (Skean et al., 2025, *Layer by layer*, sec. 3: "dataset entropy").
+
+    ``reps`` tiene forma (P, D): fila p = media sobre los tokens (sin padding) del prompt p,
+    z̄_p = (1/N_p) sum_t z_{p,t}. Con R = [z̄_1; ...; z̄_P] se toma la Gram
+    K = R R^T / tr(R R^T) y se aplica la entropía matricial de Rényi:
+
+    S_alpha(K) = 1/(1-alpha) * log sum_i lambda_i(K)^alpha   (S_1 = -sum_i lambda_i log lambda_i)
+
+    normalizada por log(min(P, D)). Vale 0 si todas las medias son colineales (el modelo
+    no distingue prompts) y 1 si son ortogonales con la misma norma.
+    """
+    if reps.ndim != 2:
+        raise ValueError("dataset_entropy espera reps de forma (P, D)")
+    return matrix_entropy(reps, alpha=alpha, normalize=normalize)
+
+
+def dataset_effective_rank(reps: torch.Tensor) -> float:
+    """Rango efectivo (Roy & Vetterli, 2007) de las representaciones medias por prompt.
+
+    erank(R) = exp(-sum_i p_i log p_i),  p_i = sigma_i(R) / sum_j sigma_j(R),  R de forma (P, D).
+    Vale 1 si todas las medias son colineales y P si son ortogonales con la misma norma.
+    """
+    if reps.ndim != 2:
+        raise ValueError("dataset_effective_rank espera reps de forma (P, D)")
+    return effective_rank(reps)
+
+
 def curvature(Z: torch.Tensor, eps: float = 1e-12) -> float:
     """Curvatura media de la trayectoria de tokens (en radianes).
 
