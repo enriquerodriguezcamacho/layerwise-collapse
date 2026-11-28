@@ -22,3 +22,4 @@ runtime:
 
 output:
   dir: results/default
+  save_representations: false     # Guarda prompt_representations.pt con una media por prompt y capa
