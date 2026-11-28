@@ -32,23 +32,43 @@ cola de issues (etiqueta queue, en orden, respetando "Depende de: #N")
 
 ## Preparación en WSL (una vez)
 
-Necesitas `git`, `gh`, Python ≥ 3.10, y los CLIs `claude` y `codex` con sesión iniciada.
-
 ```bash
-claude --version && codex --version && gh --version   # comprobar que están
-gh auth login            # si no lo has hecho (GitHub.com, HTTPS, login por navegador)
-gh auth setup-git        # para que git push use esa sesión
-codex login              # login con tu cuenta de ChatGPT
-claude                   # si no tienes sesión, /login dentro y luego /exit
+# Paquetes base (Ubuntu en WSL2)
+sudo apt update && sudo apt install -y git curl gh tmux python3-venv python3-pip bubblewrap
 
-git clone https://github.com/enriquerodriguezcamacho/layerwise-collapse.git
+# Claude Code (necesita plan Pro o superior) y Codex (cuenta de ChatGPT)
+curl -fsSL https://claude.ai/install.sh | bash
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+exec bash                       # recarga el PATH
+claude --version && codex --version
+
+# Logins
+claude                          # sigue el login en el navegador con tu cuenta Pro; luego /exit
+codex login                     # login con ChatGPT; si el navegador no vuelve: codex login --device-auth
+codex login status
+gh auth login                   # GitHub.com, HTTPS, login por navegador
+gh auth setup-git
+
+# Repo (en el disco de Linux, no en /mnt/c: es mucho más rápido)
+cd ~ && git clone https://github.com/enriquerodriguezcamacho/layerwise-collapse.git
 cd layerwise-collapse
+git config user.name "Enrique Rodríguez" && git config user.email "<tu email de GitHub>"
 python3 -m venv .venv && source .venv/bin/activate
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -e ".[dev]"
-python -m pytest -q      # debe pasar
-git config user.name "Enrique Rodríguez"; git config user.email "<tu email de GitHub>"
+python -m pytest -q             # debe pasar
+
+# Abre cada agente una vez dentro del repo para marcar la carpeta como de confianza
+claude                          # acepta la carpeta y /exit
+codex                           # acepta la carpeta y sal con Ctrl+C
+
+# Comprueba que los dos funcionan en modo automático
+claude -p "Lee AGENTS.md y resume sus reglas en 3 líneas"
+codex exec --sandbox workspace-write "Ejecuta python -m pytest -q y dime cuántos tests pasan"
 ```
+
+Si el último comando de Codex falla por el sandbox, pon `"sandbox": "danger-full-access"`
+en `.agents/config.json` (ver Problemas típicos).
 
 Prueba corta antes de irte (un solo issue, mirando):
 
@@ -59,23 +79,32 @@ python .agents/orchestrator.py run --max-issues 1
 
 ## Toda la noche
 
-Que Windows no se suspenda (Configuración > Sistema > Energía > Suspender: Nunca, con el
-cargador puesto) y no cierres las terminales.
+En Windows: Configuración > Sistema > Energía > suspender "Nunca" con el cargador puesto, y
+Windows Update > Pausar actualizaciones (para que no reinicie de madrugada).
+
+Se lanza dentro de `tmux` para que, si se cierra la ventana de la terminal, el proceso siga.
 
 **Terminal 1** (trabaja):
 
 ```bash
-cd ~/layerwise-collapse && source .venv/bin/activate
-mkdir -p .agents/runs
+cd ~/layerwise-collapse && git pull && source .venv/bin/activate
+tmux new -s noche
+source .venv/bin/activate && mkdir -p .agents/runs
 python .agents/orchestrator.py run 2>&1 | tee -a .agents/runs/noche.log
+# Ctrl+B y luego D para salir sin pararlo; tmux attach -t noche para volver
 ```
 
-**Terminal 2** (vigilar):
+**Terminal 2** (estado de la cola):
 
 ```bash
 cd ~/layerwise-collapse && source .venv/bin/activate
-watch -n 120 python .agents/orchestrator.py status     # cola, quién lleva cada issue
-# o bien: tail -f .agents/runs/noche.log
+watch -n 120 python .agents/orchestrator.py status
+```
+
+**Terminal 3** (qué está haciendo ahora):
+
+```bash
+tail -f ~/layerwise-collapse/.agents/runs/noche.log
 ```
 
 Parar al terminar el issue en curso: `touch .agents/STOP` (bórralo para volver a arrancar).
