@@ -16,7 +16,7 @@ from tqdm import tqdm
 
 from layercollapse.data import load_prompts
 from layercollapse.metrics import curvature, effective_rank, matrix_entropy
-from layercollapse.models import hidden_states, load_model
+from layercollapse.models import batched_hidden_states, load_model
 
 METRICS = {
     "prompt_entropy": lambda Z, cfg: matrix_entropy(Z, alpha=cfg["metrics"]["alpha"]),
@@ -31,6 +31,9 @@ def main() -> None:
     args = ap.parse_args()
     cfg = yaml.safe_load(open(args.config))
     torch.manual_seed(cfg["runtime"]["seed"])
+    batch_size = cfg["runtime"].get("batch_size", 1)
+    if not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("runtime.batch_size debe ser un entero positivo")
 
     m = cfg["model"]
     model, tok, dev = load_model(m["name"], m["revision"], m["dtype"], cfg["runtime"]["device"])
@@ -38,12 +41,19 @@ def main() -> None:
     prompts = load_prompts(d["dataset"], d.get("subset"), d["split"], d["num_prompts"])
 
     rows = []
-    for i, text in enumerate(tqdm(prompts, desc="prompts")):
-        for layer, Z in enumerate(hidden_states(model, tok, text, dev, d["max_length"])):
-            row = {"prompt": i, "layer": layer}
-            for name in cfg["metrics"]["compute"]:
-                row[name] = METRICS[name](Z, cfg)
-            rows.append(row)
+    prompt_means = []
+    save_representations = cfg["output"].get("save_representations", False)
+    for start in tqdm(range(0, len(prompts), batch_size), desc="lotes"):
+        batch = prompts[start:start + batch_size]
+        states = batched_hidden_states(model, tok, batch, dev, d["max_length"])
+        for i, layers in enumerate(states, start=start):
+            if save_representations:
+                prompt_means.append(torch.stack([Z.mean(dim=0) for Z in layers]))
+            for layer, Z in enumerate(layers):
+                row = {"prompt": i, "layer": layer}
+                for name in cfg["metrics"]["compute"]:
+                    row[name] = METRICS[name](Z, cfg)
+                rows.append(row)
 
     out = Path(cfg["output"]["dir"])
     out.mkdir(parents=True, exist_ok=True)
@@ -51,6 +61,9 @@ def main() -> None:
     df.to_csv(out / "metrics_per_prompt.csv", index=False)
     summary = df.drop(columns="prompt").groupby("layer").mean()
     summary.to_csv(out / "metrics_per_layer.csv")
+    if save_representations:
+        # Forma (L+1, número de prompts, D), con el mismo orden de prompts que el CSV.
+        torch.save(torch.stack(prompt_means, dim=1), out / "prompt_representations.pt")
     print(summary)
 
 

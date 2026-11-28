@@ -6,7 +6,8 @@ import pytest
 import torch
 
 from conftest import HIDDEN_SIZE, build_tiny_model
-from layercollapse.models import hidden_states
+from layercollapse.metrics import curvature, effective_rank, matrix_entropy
+from layercollapse.models import batched_hidden_states, hidden_states
 
 
 def test_layer_count_and_shapes(tiny_model, random_input_ids):
@@ -74,3 +75,21 @@ def test_requires_ids_or_text(tiny_gpt_neox, random_input_ids):
         hidden_states(tiny_gpt_neox)
     with pytest.raises(ValueError):
         hidden_states(tiny_gpt_neox, input_ids=random_input_ids(batch=2))
+
+
+@pytest.mark.parametrize("padding_side", ["left", "right"])
+def test_batched_metrics_match_individual(tiny_model, tiny_tokenizer, monkeypatch, padding_side):
+    monkeypatch.setattr(tiny_tokenizer, "padding_side", padding_side)
+    texts = ["Hola", "Capa a capa", "Un prompt más largo"]
+    max_length = 13
+    got = batched_hidden_states(tiny_model, tiny_tokenizer, texts, max_length=max_length)
+    assert len(got) == len(texts)
+
+    for text, layers in zip(texts, got):
+        expected = hidden_states(tiny_model, tiny_tokenizer, text, max_length=max_length)
+        assert len(layers) == len(expected)
+        for Z, ref in zip(layers, expected):
+            assert Z.shape == (min(len(text), max_length), HIDDEN_SIZE)
+            torch.testing.assert_close(Z, ref, atol=1e-5, rtol=0)
+            for metric in (matrix_entropy, effective_rank, curvature):
+                assert metric(Z) == pytest.approx(metric(ref), abs=1e-5, rel=0)

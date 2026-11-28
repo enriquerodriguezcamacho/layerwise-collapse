@@ -7,6 +7,8 @@ puede recibir texto o directamente ``input_ids``/``attention_mask``.
 
 from __future__ import annotations
 
+from inspect import signature
+
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -73,12 +75,48 @@ def hidden_states(
         attention_mask = torch.ones_like(input_ids)
     attention_mask = attention_mask.reshape(input_ids.shape)
 
+    return _masked_hidden_states(model, input_ids, attention_mask, device)[0]
+
+
+@torch.no_grad()
+def batched_hidden_states(
+    model, tok, texts: list[str], device=None, max_length: int = 128,
+) -> list[list[torch.Tensor]]:
+    """Devuelve por prompt las L+1 matrices (N_i, D) de tokens reales en CPU y float32."""
+    if not texts:
+        return []
+    enc = tok(texts, return_tensors="pt", padding=len(texts) > 1, truncation=True,
+              max_length=max_length, return_attention_mask=True)
+    ids, mask = enc["input_ids"], enc["attention_mask"]
+    forward_kwargs = {"use_cache": False}
+    if tok.padding_side == "left":
+        if model.config.model_type == "mamba":
+            # Mamba arranca su estado causal en el primer token real con padding a la derecha.
+            order = mask.argsort(dim=1, descending=True, stable=True)
+            ids, mask = ids.gather(1, order), mask.gather(1, order)
+        elif "position_ids" in signature(model.forward).parameters:
+            forward_kwargs["position_ids"] = (mask.cumsum(dim=1) - 1).clamp_min(0)
+    return _masked_hidden_states(model, ids, mask, device, **forward_kwargs)
+
+
+def _masked_hidden_states(
+    model, input_ids: torch.Tensor, attention_mask: torch.Tensor, device, **forward_kwargs,
+) -> list[list[torch.Tensor]]:
+    """Ejecuta el modelo y conserva los tokens reales en orden dentro de cada prompt."""
     if device is None:
         device = next(model.parameters()).device
+    input_ids = input_ids.to(device)
+    attention_mask = attention_mask.to(device)
+    if "position_ids" in forward_kwargs:
+        forward_kwargs["position_ids"] = forward_kwargs["position_ids"].to(device)
     out = model(
-        input_ids=input_ids.to(device),
-        attention_mask=attention_mask.to(device),
+        input_ids=input_ids,
+        attention_mask=attention_mask,
         output_hidden_states=True,
+        **forward_kwargs,
     )
-    keep = attention_mask[0].bool().cpu()
-    return [h[0].float().cpu()[keep] for h in out.hidden_states]
+    keep = attention_mask.bool()
+    return [
+        [h[i, prompt_mask].float().cpu() for h in out.hidden_states]
+        for i, prompt_mask in enumerate(keep)
+    ]
