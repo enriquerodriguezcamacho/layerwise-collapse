@@ -53,6 +53,12 @@ python scripts/extract_metrics.py --config configs/default.yaml
 pytest
 ```
 
+## Desarrollo con agentes
+
+El código lo desarrollan Claude Code y Codex por turnos sobre los issues del repo
+(uno implementa, el otro revisa). Reglas en [`AGENTS.md`](AGENTS.md); cómo lanzarlo en
+[`.agents/README.md`](.agents/README.md).
+
 ## Referencia
 
 Skean, O., Arefin, M. R., Zhao, D., Patel, N., Naghiyev, J., LeCun, Y., & Shwartz-Ziv, R. (2025).

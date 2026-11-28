@@ -29,3 +29,7 @@ logs/
 .DS_Store
 .vscode/
 .idea/
+
+# Orquestador de agentes (logs locales y señal de parada)
+.agents/runs/
+.agents/STOP

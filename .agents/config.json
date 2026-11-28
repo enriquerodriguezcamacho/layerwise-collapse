@@ -1,0 +1,36 @@
+{
+  "base_branch": "main",
+  "first_agent": "claude",
+  "agent_timeout_min": 60,
+  "test_timeout_min": 20,
+  "test_command": ["{python}", "-m", "pytest", "-q"],
+  "max_fix_attempts": 2,
+  "max_review_rounds": 2,
+  "max_followups_per_issue": 2,
+  "max_followups_per_run": 5,
+  "continue_on_failure": true,
+  "max_consecutive_failures": 3,
+  "rate_limit_retry_min": 20,
+  "rate_limit_max_wait_h": 6,
+  "claude": {
+    "model": "",
+    "permission_mode": "acceptEdits",
+    "allowed_tools": [
+      "Read", "Edit", "Write", "Glob", "Grep", "WebSearch", "WebFetch",
+      "Bash(python *)", "Bash(python3 *)", "Bash(pytest *)", "Bash(pip install *)",
+      "Bash(ls *)", "Bash(cat *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(mkdir *)",
+      "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)", "Bash(git show*)"
+    ],
+    "review_tools": [
+      "Read", "Glob", "Grep",
+      "Bash(git diff*)", "Bash(git log*)", "Bash(git show*)", "Bash(python -m pytest*)"
+    ],
+    "extra_args": []
+  },
+  "codex": {
+    "model": "",
+    "sandbox": "workspace-write",
+    "network_access": true,
+    "extra_args": []
+  }
+}
