@@ -9,7 +9,7 @@ import pytest
 import torch
 import yaml
 
-from layercollapse.metrics import dataset_effective_rank, dataset_entropy
+from layercollapse.metrics import dataset_effective_rank, dataset_entropy, infonce
 from layercollapse.models import hidden_states
 from scripts import extract_metrics
 
@@ -108,3 +108,53 @@ def test_cli_rejects_unknown_metric(tmp_path, monkeypatch):
     monkeypatch.setattr(extract_metrics, "load_model", lambda *args: (None, None, "cpu"))
     with pytest.raises(ValueError, match="no_existe"):
         extract_metrics.main()
+
+
+def test_cli_writes_augmentation_metrics(tmp_path, monkeypatch, tiny_gpt_neox, tiny_tokenizer):
+    prompts = ["Hola mundo", "Capa a capa", "Otra capa mas", "Colapso representacional"]
+    output = tmp_path / "results"
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.safe_dump({
+        "model": {"name": "tiny", "revision": "main", "dtype": "float32"},
+        "data": {"dataset": "local", "split": "test", "num_prompts": 4, "max_length": 32},
+        "metrics": {"compute": ["prompt_entropy", "infonce", "lidar", "dime"], "alpha": 1.0,
+                    "num_views": 3, "aug_prob": 0.0, "temperature": 0.5},
+        "runtime": {"seed": 0, "device": "cpu", "batch_size": 2},
+        "output": {"dir": str(output)},
+    }))
+    monkeypatch.setattr(sys, "argv", ["extract_metrics.py", "--config", str(config)])
+    monkeypatch.setattr(extract_metrics, "load_prompts", lambda *args: prompts)
+    monkeypatch.setattr(
+        extract_metrics, "load_model", lambda *args: (tiny_gpt_neox, tiny_tokenizer, "cpu"),
+    )
+    extract_metrics.main()
+
+    per_layer = pd.read_csv(output / "metrics_per_layer.csv")
+    num_layers = tiny_gpt_neox.config.num_hidden_layers
+    assert list(per_layer["layer"]) == list(range(num_layers + 1))
+    assert {"infonce", "lidar", "dime"} <= set(per_layer)
+    assert per_layer[["infonce", "lidar", "dime"]].notna().all().all()
+    assert "infonce" not in pd.read_csv(output / "metrics_per_prompt.csv")
+
+    # Con aug_prob = 0 las vistas son el prompt original sin perturbar, así que InfoNCE debe
+    # coincidir con la calculada sobre K copias de las medias extraídas sin augmentations.
+    reps = torch.stack([
+        torch.stack([Z.mean(dim=0) for Z in hidden_states(tiny_gpt_neox, tiny_tokenizer, text)])
+        for text in prompts
+    ], dim=1)                                                   # (L+1, P, D)
+    views = reps[:, :, None, :].expand(-1, -1, 3, -1)
+    expected = [infonce(V, temperature=0.5) for V in views]
+    assert per_layer["infonce"].tolist() == pytest.approx(expected, abs=1e-4)
+    assert (per_layer["lidar"] >= 1.0 - 1e-9).all()
+
+
+def test_view_means_shape_and_perturbation(tiny_gpt_neox, tiny_tokenizer):
+    cfg = {"data": {"max_length": 16}, "runtime": {"seed": 0},
+           "metrics": {"num_views": 2, "aug_prob": 0.5, "aug_method": "replace"}}
+    views = extract_metrics.view_means(tiny_gpt_neox, tiny_tokenizer, ["Hola mundo", "Adios"], cfg)
+    L, D = tiny_gpt_neox.config.num_hidden_layers, tiny_gpt_neox.config.hidden_size
+    assert views.shape == (L + 1, 2, 2, D)
+    assert not torch.allclose(views[-1, :, 0], views[-1, :, 1])   # las vistas difieren
+    with pytest.raises(ValueError, match="num_views"):
+        extract_metrics.view_means(tiny_gpt_neox, tiny_tokenizer, ["Hola"],
+                                   {**cfg, "metrics": {"num_views": 1}})
