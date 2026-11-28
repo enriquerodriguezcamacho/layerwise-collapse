@@ -13,7 +13,7 @@ data:
 
 metrics:
   alpha: 1.0                       # orden de la entropía de Rényi matricial (1.0 = Shannon)
-  compute: [prompt_entropy, effective_rank, curvature]
+  compute: [prompt_entropy, effective_rank, curvature, dataset_entropy, dataset_effective_rank]
 
 runtime:
   device: auto                     # auto | cpu | cuda
