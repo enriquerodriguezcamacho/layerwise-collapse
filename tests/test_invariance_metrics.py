@@ -78,9 +78,34 @@ def test_lidar_invariant_to_invertible_linear_map():
     assert lidar(V @ A, delta=1e-12) == pytest.approx(lidar(V, delta=1e-12), rel=1e-6)
 
 
+@pytest.mark.parametrize("scale", [1.0, 1e-8, 1e8])
+def test_lidar_is_scale_invariant_for_small_signals(scale):
+    # 4 prompts ortonormales, 2 vistas idénticas: Sigma_w = delta I y Sigma_b centrada tiene
+    # 3 autovalores iguales -> LiDAR = 3, también si las vistas se reescalan (p. ej. 1e-8).
+    V = _identical_orthogonal_views(4, K=2, D=8)
+    assert lidar(scale * V) == pytest.approx(3.0, abs=1e-6)
+
+
+def test_lidar_collapsed_with_rounding_noise_is_one():
+    # Medias de clase iguales salvo redondeo en float64: sigue siendo dispersión nula.
+    V = torch.full((7, 3, 5), 0.1, dtype=torch.float64) * 1e-9
+    assert lidar(V) == pytest.approx(1.0)
+    assert lidar(torch.zeros(4, 2, 3)) == pytest.approx(1.0)
+
+
 def test_dime_collapsed_is_zero():
     V = torch.ones(6, 2, 8, dtype=torch.float64)
     assert dime(V) == pytest.approx(0.0, abs=1e-10)
+
+
+def test_dime_zero_vectors_are_finite_zero():
+    # Colapso total a 0: con la convención k(x, x) = 1, K^a = K^b = I y DiME = 0.
+    assert dime(torch.zeros(4, 2, 3)) == pytest.approx(0.0, abs=1e-10)
+    # Filas no nulas disjuntas entre vistas: K^a ⊙ K^b = I, finito.
+    V = torch.zeros(4, 2, 3, dtype=torch.float64)
+    V[:2, 0] = torch.tensor([1.0, 0.0, 0.0])
+    V[2:, 1] = torch.tensor([0.0, 1.0, 0.0])
+    assert math.isfinite(dime(V))
 
 
 def test_dime_orthogonal_prompts_is_zero():
