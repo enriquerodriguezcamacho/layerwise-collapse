@@ -90,9 +90,14 @@ def load_config() -> dict:
     return json.loads((AGENTS_DIR / "config.json").read_text())
 
 
+# Prompts y schema se leen una sola vez al arrancar: así no dependen de la rama en la que
+# esté el árbol de trabajo ni de lo que un agente haga en mitad de la ejecución.
+_PROMPTS: dict[str, str] = {p.name: p.read_text() for p in (AGENTS_DIR / "prompts").glob("*.md")}
+REVIEW_SCHEMA = (AGENTS_DIR / "review.schema.json").read_text()
+
+
 def render(name: str, **kw) -> str:
-    text = (AGENTS_DIR / "prompts" / name).read_text()
-    return Template(text).safe_substitute({k: str(v) for k, v in kw.items()})
+    return Template(_PROMPTS[name]).safe_substitute({k: str(v) for k, v in kw.items()})
 
 
 def run(cmd: list[str], *, input: str | None = None, check: bool = True,
@@ -380,7 +385,8 @@ class Agents:
         """Revisión en solo lectura; devuelve el JSON del schema ``review.schema.json``."""
         rundir.mkdir(parents=True, exist_ok=True)
         (rundir / "prompt.md").write_text(prompt)
-        schema = AGENTS_DIR / "review.schema.json"
+        schema = rundir / "review.schema.json"
+        schema.write_text(REVIEW_SCHEMA)
         if self.args.dry_run:
             self._exec(agent, ["true"], rundir / "review.log")
             return {"verdict": "approve", "summary": "(dry-run)", "comments": [],
