@@ -1,0 +1,120 @@
+[
+  {
+    "key": "fixtures",
+    "title": "Fixtures de modelos tiny y tests de extracción de hidden states",
+    "labels": ["infra", "fase:1"],
+    "body": "## Contexto\nTodo lo que viene después necesita probar código sobre modelos reales sin descargar nada. Hoy `models.hidden_states` no tiene tests.\n\n## Tarea\n- Crear `tests/conftest.py` con fixtures que construyan desde config (sin red) un GPTNeoX (Pythia), un Llama y un Mamba diminutos, más un tokenizer o un generador de `input_ids` aleatorios que no requiera descarga.\n- Refactorizar `models.py` para separar la carga (`load_model`) de la extracción, de forma que `hidden_states` acepte un modelo ya construido y `input_ids`/`attention_mask` además de texto.\n- Tests: número de elementos = `num_hidden_layers + 1`, forma `(N, D)` de cada uno, determinismo con semilla, funciona para las tres arquitecturas.\n\n## Criterios de aceptación\n- `pytest` pasa en CPU sin red en < 30 s.\n- `scripts/extract_metrics.py` sigue funcionando igual con la config por defecto."
+  },
+  {
+    "key": "batching",
+    "title": "Extracción por lotes con padding enmascarado",
+    "labels": ["fase:1"],
+    "depends_on": ["fixtures"],
+    "body": "## Contexto\n`extract_metrics.py` procesa un prompt cada vez e ignora `runtime.batch_size`. Para escalar a modelos grandes hay que agrupar en lotes, pero el padding no puede contaminar las métricas.\n\n## Tarea\n- Función de extracción por lotes que devuelva, por prompt y por capa, la matriz `(N_i, D)` solo con los tokens reales (según `attention_mask`), respetando el lado de padding del tokenizer.\n- Usar `runtime.batch_size` en `extract_metrics.py`.\n- Opción para guardar en disco (`.pt`, en `results/`, ignorado por git) las representaciones agregadas necesarias para métricas a nivel dataset, sin guardar todos los tokens.\n\n## Criterios de aceptación\n- Test: las métricas por prompt calculadas por lotes (con padding a izquierda y a derecha) coinciden con las calculadas prompt a prompt (tolerancia 1e-5).\n- Test con prompts de longitudes distintas en el mismo lote."
+  },
+  {
+    "key": "dataset-entropy",
+    "title": "Entropía de dataset y profundidad normalizada en extract_metrics",
+    "labels": ["fase:1"],
+    "depends_on": ["batching"],
+    "body": "## Contexto\nSkean et al. (2025) distinguen la entropía de prompt (Gram de los tokens de un prompt) y la entropía de dataset (Gram de las representaciones medias de cada prompt). Solo existe la primera en el pipeline.\n\n## Tarea\n- `metrics.dataset_entropy(reps)` donde `reps` es `(P, D)` con la media sobre tokens de cada prompt, reutilizando `matrix_entropy`.\n- Añadir `dataset_entropy` (y `dataset_effective_rank`) a `metrics.compute` en la config y al CSV por capa.\n- Añadir la columna `depth = layer / num_layers` a los CSV.\n- Documentar en el docstring la fórmula y la referencia al paper.\n\n## Criterios de aceptación\n- Tests analíticos: prompts con representaciones medias idénticas -> entropía 0; medias ortogonales -> entropía 1.\n- `metrics_per_layer.csv` incluye las nuevas columnas."
+  },
+  {
+    "key": "augment",
+    "title": "Augmentations de texto para métricas de invarianza",
+    "labels": ["fase:1"],
+    "depends_on": ["batching"],
+    "body": "## Contexto\nLas métricas de invarianza del paper (InfoNCE, LiDAR, DiME) comparan representaciones de un prompt y de versiones aumentadas de él.\n\n## Tarea\n- Módulo `src/layercollapse/augment.py` con augmentations a nivel de tokens deterministas dada una semilla: borrado aleatorio de tokens, intercambio de tokens adyacentes y sustitución por tokens aleatorios del vocabulario, con probabilidad configurable.\n- Revisa en el paper (o su repositorio) qué augmentations usan y documenta las diferencias si no coinciden exactamente.\n- Función que, para un lote de prompts, devuelva `k` vistas aumentadas por prompt.\n\n## Criterios de aceptación\n- Tests: misma semilla -> mismas vistas; `p=0` devuelve el original; longitudes y vocabulario válidos."
+  },
+  {
+    "key": "invariance",
+    "title": "Métricas de invarianza: InfoNCE, LiDAR y DiME por capa",
+    "labels": ["fase:1"],
+    "depends_on": ["augment", "dataset-entropy"],
+    "body": "## Contexto\nCompleta el `TODO` de `metrics.py`: las tres métricas basadas en augmentations de Skean et al. (2025).\n\n## Tarea\n- Implementar en `metrics.py`: pérdida InfoNCE entre vistas (temperatura configurable), LiDAR (rango efectivo de la matriz de discriminante lineal entre clases = prompts, vistas = muestras) y DiME (entropía matricial de diferencias entre vistas emparejadas y desemparejadas). Sigue las definiciones del paper y cítalas en el docstring con su ecuación.\n- Integrarlas en `extract_metrics.py` mediante `metrics.compute` y parámetros en la config (`num_views`, `aug_prob`, `temperature`).\n\n## Criterios de aceptación\n- Tests con casos conocidos: vistas idénticas y prompts separados -> InfoNCE mínima; representaciones colapsadas (todas iguales) -> LiDAR rango 1.\n- Smoke test end-to-end con el modelo tiny."
+  },
+  {
+    "key": "sweep",
+    "title": "Configs por modelo y script de barrido multi-modelo",
+    "labels": ["fase:1"],
+    "depends_on": ["dataset-entropy"],
+    "body": "## Contexto\nFase 1 compara Pythia-70M/160M/410M y Mamba-130M/370M en local, y luego modelos grandes en la DGX.\n\n## Tarea\n- `configs/models/*.yaml` con una config por modelo (heredando de `default.yaml` mediante un mecanismo simple de override; implementa el merge en `src/layercollapse/config.py`).\n- `scripts/sweep.py`: ejecuta la extracción para una lista de configs y concatena los CSV por capa en `results/sweep/metrics_all.csv` con columnas `model`, `family`, `params`.\n- Array job en `scripts/slurm/` para el barrido en la DGX.\n\n## Criterios de aceptación\n- Test del merge de configs.\n- Smoke test de `sweep.py` con dos configs que apunten a modelos tiny (añade un modo de modelo `tiny:` construido desde config para tests)."
+  },
+  {
+    "key": "gpu-configs",
+    "title": "Preparar ejecución de Pythia-1.4B/2.8B y Llama 3 8B en la DGX",
+    "labels": ["fase:1", "needs-gpu"],
+    "depends_on": ["sweep"],
+    "body": "## Contexto\nEscalar el barrido a modelos grandes. Los agentes no ejecutan esto: lo deja listo para lanzar a mano en la DGX.\n\n## Tarea\n- Configs para `EleutherAI/pythia-1.4b`, `EleutherAI/pythia-2.8b` y `meta-llama/Meta-Llama-3-8B` (bf16, batch razonable, `device_map` si hace falta).\n- Actualizar `scripts/slurm/` y documentar en `docs/dgx.md` los pasos (venv, `HF_HOME`, token de HF para Llama, cómo lanzar y dónde quedan resultados).\n\n## Criterios de aceptación\n- Las configs se validan con un test que las carga y comprueba claves, sin descargar modelos."
+  },
+  {
+    "key": "checkpoints",
+    "title": "Evolución de las métricas a lo largo del entrenamiento (checkpoints de Pythia)",
+    "labels": ["fase:1"],
+    "depends_on": ["sweep"],
+    "body": "## Contexto\nPythia publica revisiones intermedias (`step1000`, ..., `step143000`). Permite ver cuándo aparece la compresión durante el entrenamiento.\n\n## Tarea\n- `scripts/training_dynamics.py`: para un modelo y una lista de revisiones (config), ejecuta la extracción y produce un CSV largo `(revision, step, layer, depth, metric...)`.\n- Lista de revisiones por defecto razonable (escala log).\n\n## Criterios de aceptación\n- Smoke test con dos 'revisiones' simuladas sobre modelos tiny con semillas distintas.\n- La revisión se parsea a `step` entero."
+  },
+  {
+    "key": "probing",
+    "title": "Rendimiento downstream por capa con probing lineal",
+    "labels": ["fase:1"],
+    "depends_on": ["batching"],
+    "body": "## Contexto\nLa hipótesis se apoya en que las capas intermedias rinden mejor downstream. Hay que medirlo por capa.\n\n## Tarea\n- `src/layercollapse/probing.py`: probe lineal (regresión logística en PyTorch o scikit-learn si se justifica la dependencia) sobre representaciones medias por capa, con split train/test fijo y regularización elegida por validación.\n- `scripts/probe.py` con un dataset de clasificación pequeño de Hugging Face (p. ej. SST-2 o AG News, configurable) y salida `results/<run>/probe_per_layer.csv` (`layer, depth, accuracy`).\n\n## Criterios de aceptación\n- Test: datos sintéticos linealmente separables -> accuracy ~1; etiquetas aleatorias -> ~azar.\n- Smoke test end-to-end con modelo tiny y un dataset sintético en memoria."
+  },
+  {
+    "key": "plots",
+    "title": "Figuras: métricas frente a profundidad normalizada",
+    "labels": ["fase:1"],
+    "depends_on": ["sweep", "probing"],
+    "body": "## Tarea\n- `src/layercollapse/plots.py` y `scripts/make_figures.py`: a partir de los CSV de barrido y probing, figuras de cada métrica vs `depth` (una línea por modelo, banda de error entre prompts) y accuracy de probing vs `depth` superpuesta.\n- Estilo limpio y consistente, guardado en `results/figures/` en PNG y PDF.\n\n## Criterios de aceptación\n- Test que genera las figuras desde CSV sintéticos en un directorio temporal y comprueba que existen."
+  },
+  {
+    "key": "qk-grads",
+    "title": "Implementar qk_grad_norms para Pythia, Llama y Mamba",
+    "labels": ["fase:2"],
+    "depends_on": ["fixtures"],
+    "body": "## Contexto\nObjetivo (ii): ver si las capas que sobre-comprimen coinciden con gradientes evanescentes en W_Q / W_K. Esqueleto en `src/layercollapse/gradients.py`.\n\n## Tarea\n- Implementar `qk_grad_norms(model, batch)`: forward + backward de la loss de LM, devuelve `{capa: {\"q\": ||dL/dW_Q||_F, \"k\": ||dL/dW_K||_F}}`, y limpia los gradientes al acabar.\n- GPTNeoX: `attention.query_key_value` está fusionada y ordenada **por cabeza** (en transformers 5.x la salida se ve como `(..., num_heads, 3*head_size)` y se parte en q, k, v); los bloques de filas de Q y K son, para cada cabeza h, `[h*3*hd, h*3*hd+hd)` y `[h*3*hd+hd, h*3*hd+2*hd)`. Verifícalo contra el código instalado de transformers.\n- Llama: `self_attn.q_proj` / `k_proj`. Mamba: análogo con las filas de `x_proj` que generan B y C (documenta la elección).\n- `scripts/grad_norms.py` que guarde `results/<run>/qk_grads_per_layer.csv`.\n\n## Criterios de aceptación\n- Test: para GPTNeoX tiny, la norma de Q calculada separando la fusionada coincide con la obtenida reconstruyendo Q por el camino del forward (o con un test de gradiente por diferencias finitas en una entrada concreta).\n- Tests para las tres arquitecturas tiny."
+  },
+  {
+    "key": "diagnose",
+    "title": "Diagnóstico: capa de máxima compresión vs inicio del colapso de rango y de gradientes",
+    "labels": ["fase:2"],
+    "depends_on": ["dataset-entropy", "qk-grads", "probing"],
+    "body": "## Contexto\nNúcleo de la hipótesis: comparar dónde se comprime más, dónde empieza a caer el rango efectivo y dónde se desvanecen los gradientes Q/K, y relacionarlo con la mejor capa en probing.\n\n## Tarea\n- `src/layercollapse/diagnosis.py`: funciones para localizar (a) la capa de mínima entropía de prompt, (b) el inicio del colapso de rango (primera capa tras el máximo en la que el rango efectivo cae por debajo de una fracción configurable, o punto de máxima curvatura de la curva), (c) el inicio del desvanecimiento de gradientes, (d) la mejor capa en probing. Distinguir caída gradual vs abrupta (p. ej. máxima derivada discreta relativa).\n- `scripts/diagnose.py` que lea los CSV y produzca una tabla resumen por modelo (CSV + markdown).\n\n## Criterios de aceptación\n- Tests con curvas sintéticas (escalón vs rampa) que distinguen colapso abrupto de gradual y localizan las capas correctamente."
+  },
+  {
+    "key": "train-baseline",
+    "title": "Baseline de entrenamiento continuado con monitorización de métricas por capa",
+    "labels": ["fase:3"],
+    "depends_on": ["dataset-entropy", "probing"],
+    "body": "## Contexto\nFase 3 requiere entrenar. Baseline: preentrenamiento continuado o fine-tuning de Pythia-70M/160M en wikitext.\n\n## Tarea\n- `src/layercollapse/train.py` + `scripts/train.py`: bucle de entrenamiento LM (AdamW, warmup + cosine, grad clipping, AMP opcional, checkpoints en `checkpoints/`), con evaluación periódica de perplejidad y de métricas por capa sobre un conjunto fijo de prompts, todo a CSV.\n- Config `configs/train_baseline.yaml` y entrada slurm.\n\n## Criterios de aceptación\n- Smoke test: unos pocos pasos sobre modelo tiny y datos sintéticos; la loss baja y se escriben los CSV."
+  },
+  {
+    "key": "regularizer",
+    "title": "Regularizador de entropía por capa en el cuello de botella de compresión",
+    "labels": ["fase:3"],
+    "depends_on": ["train-baseline", "diagnose"],
+    "body": "## Contexto\nMitigación: penalizar la sobre-compresión en las capas cuello de botella sin dañar la capa final.\n\n## Tarea\n- Versión diferenciable de la entropía matricial para usar como término de pérdida. Para alpha=2 usa la forma cerrada `S_2 = -log tr(K^2)` (barata y estable, sin autovalores); para alpha=1 usa `eigvalsh` con cuidado de gradientes en autovalores degenerados. Justifica la elección en el docstring.\n- `loss = loss_LM - lambda * sum_{l in L_b} S(Z_l)` con capas `L_b` configurables (o las detectadas por `diagnose`) y `lambda` configurable.\n- Integración en `train.py` con flag en la config.\n\n## Criterios de aceptación\n- Test: el gradiente de la entropía diferenciable coincide con diferencias finitas.\n- Test: un paso de optimización con lambda>0 aumenta la entropía de la capa regularizada en un modelo tiny."
+  },
+  {
+    "key": "early-stopping",
+    "title": "Early stopping guiado por la métrica de compresión",
+    "labels": ["fase:3"],
+    "depends_on": ["train-baseline"],
+    "body": "## Tarea\n- Criterio de parada en `train.py`: parar (o guardar el mejor checkpoint) cuando la entropía de prompt en las capas cuello de botella cae por debajo de un umbral o empeora durante `patience` evaluaciones, con la perplejidad como restricción.\n- Configurable desde YAML y registrado en los CSV.\n\n## Criterios de aceptación\n- Test unitario del criterio con secuencias sintéticas de métricas."
+  },
+  {
+    "key": "compare",
+    "title": "Comparación final: baseline vs regularizador vs early stopping",
+    "labels": ["fase:3", "needs-gpu"],
+    "depends_on": ["regularizer", "early-stopping", "plots"],
+    "body": "## Tarea\n- `scripts/compare_runs.py`: dado un conjunto de runs, tabla con perplejidad final, accuracy de probing de la capa final y de la mejor capa, y métricas de compresión; figuras comparativas.\n- Configs de los tres experimentos listos para la DGX.\n\n## Criterios de aceptación\n- Smoke test con runs sintéticos generados en un directorio temporal."
+  },
+  {
+    "key": "report",
+    "title": "Informe del proyecto y README con resultados",
+    "labels": ["infra"],
+    "depends_on": ["compare", "diagnose"],
+    "body": "## Tarea\n- `docs/report.md`: estructura del entregable (introducción y hipótesis, métodos con todas las fórmulas, configuración experimental, resultados con huecos marcados para las figuras y tablas, discusión, limitaciones, conclusiones, referencias).\n- Actualizar `README.md`: estado del proyecto, cómo reproducir cada fase, scripts disponibles.\n- Marcar en `docs/plan.md` lo completado.\n\n## Criterios de aceptación\n- Todas las fórmulas del informe coinciden con las implementadas (cita el archivo y la función)."
+  }
+]
