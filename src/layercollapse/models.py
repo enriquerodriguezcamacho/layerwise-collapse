@@ -10,7 +10,8 @@ from __future__ import annotations
 from inspect import signature
 
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from tokenizers import Tokenizer, models
+from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, PreTrainedTokenizerFast
 
 
 def resolve_device(device: str = "auto") -> torch.device:
@@ -20,8 +21,12 @@ def resolve_device(device: str = "auto") -> torch.device:
 
 
 def load_model(name: str, revision: str = "main", dtype: str = "float32", device: str = "auto"):
-    """Carga modelo y tokenizer de Hugging Face. Funciona igual para Pythia, Llama o Mamba (-hf)."""
+    """Carga desde Hugging Face o construye en memoria un modelo ``tiny:<arquitectura>``."""
     dev = resolve_device(device)
+    if name.startswith("tiny:"):
+        model, tok = _build_tiny_model(name.removeprefix("tiny:"))
+        return model.to(device=dev, dtype=getattr(torch, dtype)).eval(), tok, dev
+
     tok = AutoTokenizer.from_pretrained(name, revision=revision)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
@@ -30,6 +35,29 @@ def load_model(name: str, revision: str = "main", dtype: str = "float32", device
     ).to(dev)
     model.eval()
     return model, tok, dev
+
+
+def _build_tiny_model(architecture: str) -> tuple[torch.nn.Module, PreTrainedTokenizerFast]:
+    """Construye un modelo causal diminuto con un tokenizer ASCII local."""
+    options = {
+        "gpt_neox": dict(num_attention_heads=4, intermediate_size=64),
+        "llama": dict(num_attention_heads=4, num_key_value_heads=2, intermediate_size=64),
+        "mamba": dict(state_size=8, expand=2, conv_kernel=4),
+    }
+    if architecture not in options:
+        raise ValueError(f"Arquitectura tiny desconocida: {architecture}")
+    vocab = {token: i for i, token in enumerate(["<pad>", "<unk>", "<eos>"])}
+    vocab.update({char: i for i, char in enumerate(map(chr, range(32, 127)), start=len(vocab))})
+    backend = Tokenizer(models.BPE(vocab=vocab, merges=[], unk_token="<unk>"))
+    tok = PreTrainedTokenizerFast(
+        tokenizer_object=backend, pad_token="<pad>", unk_token="<unk>", eos_token="<eos>",
+    )
+    config = AutoConfig.for_model(
+        architecture, vocab_size=128, hidden_size=32, num_hidden_layers=2,
+        pad_token_id=tok.pad_token_id, bos_token_id=tok.eos_token_id,
+        eos_token_id=tok.eos_token_id, **options[architecture],
+    )
+    return AutoModelForCausalLM.from_config(config), tok
 
 
 def encode(tok, text: str, max_length: int = 128) -> tuple[torch.Tensor, torch.Tensor]:
