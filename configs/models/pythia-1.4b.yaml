@@ -1,0 +1,9 @@
+extends: ../default.yaml
+model:
+  name: EleutherAI/pythia-1.4b
+  family: pythia
+  dtype: bfloat16
+runtime:
+  device: cuda
+output:
+  dir: results/pythia-1.4b

@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import torch
-import yaml
 from tqdm import tqdm
 
+from layercollapse.config import load_config
 from layercollapse.data import load_prompts
 from layercollapse.metrics import (
     curvature,
@@ -55,7 +56,12 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/default.yaml")
     args = ap.parse_args()
-    cfg = yaml.safe_load(open(args.config))
+    summary, _ = extract_metrics(load_config(args.config))
+    print(summary)
+
+
+def extract_metrics(cfg: dict[str, Any]) -> tuple[pd.DataFrame, dict[str, str | int]]:
+    """Guarda las métricas y devuelve el resumen por capa con los metadatos del modelo."""
     torch.manual_seed(cfg["runtime"]["seed"])
     batch_size = cfg["runtime"].get("batch_size", 1)
     if not isinstance(batch_size, int) or batch_size < 1:
@@ -99,7 +105,12 @@ def main() -> None:
     if cfg["output"].get("save_representations", False):
         # Forma (L+1, número de prompts, D), con el mismo orden de prompts que el CSV.
         torch.save(torch.stack(prompt_means, dim=1), out / "prompt_representations.pt")
-    print(summary)
+    metadata = {
+        "model": m["name"],
+        "family": m.get("family") or model.config.model_type,
+        "params": sum(parameter.numel() for parameter in model.parameters()),
+    }
+    return summary, metadata
 
 
 if __name__ == "__main__":

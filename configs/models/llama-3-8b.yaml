@@ -1,0 +1,9 @@
+extends: ../default.yaml
+model:
+  name: meta-llama/Meta-Llama-3-8B
+  family: llama
+  dtype: bfloat16
+runtime:
+  device: cuda
+output:
+  dir: results/llama-3-8b
