@@ -1,5 +1,6 @@
 import math
 
+import pytest
 import torch
 
 from layercollapse.metrics import (
@@ -8,7 +9,28 @@ from layercollapse.metrics import (
     dataset_entropy,
     effective_rank,
     matrix_entropy,
+    prompt_entropy,
 )
+
+
+def reference_entropy(Z: torch.Tensor, alpha: float = 1.0) -> float:
+    """Transcripción de ``normalize`` + ``compute_entropy`` (normalización ``maxEntropy``) de
+    OFSkean/information_flow, ``experiments/utils/metrics/metric_functions.py``.
+
+    Se omite el ``torch.clamp(cov, min=0)`` elemento a elemento de la referencia (diferencia
+    deliberada, ver ``metrics.prompt_entropy``)."""
+    Z = Z.double()
+    Z = Z - Z.mean(dim=0)
+    Z = Z / torch.norm(Z, p=2, dim=1, keepdim=True)
+    N, D = Z.shape
+    cov = Z.T @ Z if N > D else Z @ Z.T
+    lam = torch.linalg.eigvalsh(cov / torch.trace(cov)).clamp_min(0)
+    lam = lam[lam > 0]
+    if alpha == 1.0:
+        H = -(lam * lam.log()).sum().item()
+    else:
+        H = math.log((lam**alpha).sum().item()) / (1 - alpha)
+    return H / min(math.log(N), math.log(D))
 
 
 def test_rank_one_has_zero_entropy_and_unit_rank():
@@ -59,7 +81,7 @@ def test_identical_prompt_means_have_zero_dataset_entropy():
     assert abs(dataset_effective_rank(reps) - 1.0) < 1e-6
 
 
-def test_orthogonal_prompt_means_have_unit_dataset_entropy():
+def test_orthogonal_prompt_means_dataset_entropy():
     torch.manual_seed(0)
     P, D = 6, 16
     basis = 3.0 * torch.eye(P, D, dtype=torch.float64)   # medias ortogonales de igual norma
@@ -68,8 +90,13 @@ def test_orthogonal_prompt_means_have_unit_dataset_entropy():
         noise = torch.randn(8, D, dtype=torch.float64)
         prompts.append(basis[p] + noise - noise.mean(dim=0, keepdim=True))
     reps = _prompt_means(prompts)
-    assert abs(dataset_entropy(reps) - 1.0) < 1e-6
-    assert abs(dataset_entropy(reps, alpha=2.0) - 1.0) < 1e-6
+    # Sin preprocesado: espectro plano de P autovalores -> 1.
+    assert abs(dataset_entropy(reps, preprocess=False) - 1.0) < 1e-6
+    assert abs(dataset_entropy(reps, alpha=2.0, preprocess=False) - 1.0) < 1e-6
+    # Centradas: Gram proporcional a I - J/P -> P-1 autovalores iguales y uno nulo.
+    expected = math.log(P - 1) / math.log(P)
+    assert abs(dataset_entropy(reps) - expected) < 1e-6
+    assert abs(dataset_entropy(reps, alpha=2.0) - expected) < 1e-6
     assert abs(dataset_effective_rank(reps) - P) < 1e-6
 
 
@@ -77,4 +104,67 @@ def test_dataset_entropy_two_unequal_orthogonal_means():
     # Medias ortogonales con normas^2 en proporción 3:1 -> lambda = (3/4, 1/4).
     reps = torch.tensor([[math.sqrt(3.0), 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=torch.float64)
     expected = -(0.75 * math.log(0.75) + 0.25 * math.log(0.25)) / math.log(2)
-    assert abs(dataset_entropy(reps) - expected) < 1e-9
+    assert abs(dataset_entropy(reps, preprocess=False) - expected) < 1e-9
+    # Centradas, dos medias quedan opuestas (colineales): entropía 0.
+    assert dataset_entropy(reps) < 1e-9
+
+
+def test_dataset_entropy_ignores_common_mean_direction():
+    # Una componente común enorme hace que la Gram sin centrar sea casi de rango 1.
+    torch.manual_seed(0)
+    reps = torch.randn(10, 32, dtype=torch.float64)
+    shifted = reps + 1e3 * torch.randn(1, 32, dtype=torch.float64)
+    assert dataset_entropy(shifted, preprocess=False) < 0.05
+    assert dataset_entropy(shifted) == pytest.approx(dataset_entropy(reps), abs=1e-9)
+    assert dataset_entropy(reps) == pytest.approx(reference_entropy(reps), abs=1e-12)
+
+
+def test_prompt_entropy_orthogonal_tokens_closed_form():
+    # e_1..e_N centrados: Gram proporcional a I - J/N -> log(N-1)/log(N) para todo alpha.
+    N = 8
+    Z = torch.eye(N, 32)
+    for alpha in (1.0, 2.0):
+        assert prompt_entropy(Z, alpha=alpha) == pytest.approx(math.log(N - 1) / math.log(N), abs=1e-9)
+
+
+@pytest.mark.parametrize("alpha", [1.0, 2.0])
+def test_prompt_entropy_matches_reference_and_ignores_common_shift(alpha):
+    # Tokens diversos + componente común grande (dirección media de los residuales).
+    torch.manual_seed(0)
+    base = torch.randn(20, 16, dtype=torch.float64)
+    Z = base + 1e3 * torch.randn(1, 16, dtype=torch.float64)
+    assert matrix_entropy(Z, alpha=alpha) < 0.05         # sin preprocesado: casi rango 1
+    assert prompt_entropy(Z, alpha=alpha) == pytest.approx(prompt_entropy(base, alpha), abs=1e-9)
+    assert prompt_entropy(Z, alpha=alpha) > 0.5
+    assert prompt_entropy(Z, alpha=alpha) == pytest.approx(reference_entropy(Z, alpha), abs=1e-12)
+    # N > D y N < D usan Gram distintas pero el mismo espectro no nulo.
+    Zt = torch.randn(10, 40, dtype=torch.float64)
+    assert prompt_entropy(Zt, alpha=alpha) == pytest.approx(reference_entropy(Zt, alpha), abs=1e-12)
+
+
+def test_effective_rank_centered_removes_common_direction():
+    # Dos direcciones ortogonales con igual peso + desplazamiento común: centrar recupera erank 2.
+    a = torch.tensor([[1.0, 0, 0], [-1.0, 0, 0], [0, 1.0, 0], [0, -1.0, 0]], dtype=torch.float64)
+    Z = a + torch.tensor([0, 0, 100.0], dtype=torch.float64)
+    assert effective_rank(Z) < 1.2
+    assert effective_rank(Z, center=True) == pytest.approx(2.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("alpha", [1.0, 2.0])
+def test_zero_matrix_has_zero_entropy(alpha):
+    # Antes, alpha = 2 daba log(0) / (1 - 2) = inf en vez de 0.
+    Z = torch.zeros(5, 8)
+    assert matrix_entropy(Z, alpha=alpha) == 0.0
+    assert prompt_entropy(torch.ones(5, 8), alpha=alpha) == 0.0   # tokens idénticos
+
+
+def test_center_and_normalize_rows_matches_reference_normalize():
+    from layercollapse.metrics import center_and_normalize_rows
+
+    torch.manual_seed(0)
+    Z = torch.randn(7, 5, dtype=torch.float64)
+    C = Z - Z.mean(dim=0)
+    torch.testing.assert_close(center_and_normalize_rows(Z), C / C.norm(dim=1, keepdim=True))
+    # Fila igual a la media salvo redondeo -> 0, no una dirección aleatoria.
+    R = torch.randn(1, 5, dtype=torch.float64).repeat(4, 1)
+    assert center_and_normalize_rows(R).abs().max() == 0.0

@@ -28,14 +28,14 @@ from layercollapse.metrics import (
     dataset_effective_rank,
     dataset_entropy,
     effective_rank,
-    matrix_entropy,
+    prompt_entropy,
 )
 from layercollapse.models import batched_hidden_states, forward_with_hidden_states
 from layercollapse.regularization import EntropyRegConfig, bottleneck_entropy
 
 # Métricas por prompt: se promedian sobre los prompts en cada capa.
 PROMPT_METRICS: dict[str, Callable[[torch.Tensor, float], float]] = {
-    "prompt_entropy": lambda Z, alpha: matrix_entropy(Z, alpha=alpha),
+    "prompt_entropy": lambda Z, alpha: prompt_entropy(Z, alpha=alpha),
     "effective_rank": lambda Z, alpha: effective_rank(Z),
     "curvature": lambda Z, alpha: curvature(Z),
 }

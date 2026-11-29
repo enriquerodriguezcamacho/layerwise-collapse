@@ -12,7 +12,7 @@ import torch
 import yaml
 
 from layercollapse.config import load_config
-from layercollapse.metrics import dataset_entropy, matrix_entropy
+from layercollapse.metrics import dataset_entropy, prompt_entropy
 from layercollapse.models import hidden_states, load_model
 from layercollapse.train import TrainConfig, layer_metrics, lr_factor, pack_texts
 from layercollapse import train as train_mod
@@ -57,7 +57,7 @@ def test_layer_metrics_matches_direct_computation(tiny_gpt_neox, tiny_tokenizer)
     # Con padding en el lote, el resultado coincide con procesar cada prompt por separado.
     states = [hidden_states(tiny_gpt_neox, tiny_tokenizer, p) for p in prompts]
     for layer in range(3):
-        expected = sum(matrix_entropy(s[layer]) for s in states) / len(states)
+        expected = sum(prompt_entropy(s[layer]) for s in states) / len(states)
         assert df.loc[layer, "prompt_entropy"] == pytest.approx(expected, rel=1e-5)
         R = torch.stack([s[layer].mean(dim=0) for s in states])
         assert df.loc[layer, "dataset_entropy"] == pytest.approx(dataset_entropy(R), rel=1e-5)

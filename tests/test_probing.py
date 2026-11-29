@@ -84,3 +84,20 @@ def test_cli_end_to_end(tmp_path, monkeypatch, tiny_gpt_neox, tiny_tokenizer):
     assert df["accuracy"].between(0, 1).all()
     # La media de embeddings ya distingue el carácter: la capa 0 debe acertar todo.
     assert df["accuracy"].iloc[0] == pytest.approx(1.0)
+
+
+def test_l2_selection_does_not_see_test_set():
+    # Si la regularización se eligiera mirando el test, cambiar las etiquetas de test
+    # cambiaría la l2 elegida o la accuracy de validación.
+    from layercollapse.probing import probe_layer, split_indices
+
+    torch.manual_seed(0)
+    X = torch.randn(60, 5, dtype=torch.float64)
+    y = (X[:, 0] + 0.5 * torch.randn(60, dtype=torch.float64) > 0).long()
+    split = split_indices(60, seed=1)
+    a = probe_layer(X, y, split, num_classes=2, l2_grid=(1e-3, 1e-1, 10.0))
+    y_flipped = y.clone()
+    y_flipped[split.test] = 1 - y_flipped[split.test]
+    b = probe_layer(X, y_flipped, split, num_classes=2, l2_grid=(1e-3, 1e-1, 10.0))
+    assert (a["l2"], a["val_accuracy"]) == (b["l2"], b["val_accuracy"])
+    assert b["accuracy"] == pytest.approx(1 - a["accuracy"])
