@@ -1,0 +1,15 @@
+# Fase 3: baseline + regularizador de entropía en el cuello de botella de compresión,
+#   loss = loss_LM - lambda * sum_{l in L_b} S_alpha(Z_l)
+# Mismos datos, pasos y semilla que train_baseline.yaml para comparar directamente.
+#   python scripts/train.py --config configs/train_entropy_reg.yaml
+extends: train_baseline.yaml
+
+training:
+  entropy_regularization:
+    lambda: 0.1                    # Peso del término de entropía (S normalizada en [0, 1]).
+    layers: auto                   # auto = capa de máxima compresión en el paso 0, o p. ej. [3, 4].
+    alpha: 2                       # 2 = forma cerrada -log tr(K^2); 1 = Shannon con eigvalsh.
+  checkpoint_dir: checkpoints/train_entropy_reg/pythia-70m
+
+output:
+  dir: results/train_entropy_reg/pythia-70m

@@ -22,6 +22,7 @@ from pathlib import Path
 import pandas as pd
 import torch
 
+from layercollapse.diagnosis import compression_layer
 from layercollapse.metrics import (
     curvature,
     dataset_effective_rank,
@@ -30,6 +31,7 @@ from layercollapse.metrics import (
     matrix_entropy,
 )
 from layercollapse.models import batched_hidden_states
+from layercollapse.regularization import EntropyRegConfig, bottleneck_entropy
 
 # Métricas por prompt: se promedian sobre los prompts en cada capa.
 PROMPT_METRICS: dict[str, Callable[[torch.Tensor, float], float]] = {
@@ -122,6 +124,7 @@ class TrainConfig:
     eval_batch_size: int = 8
     seed: int = 0
     early_stopping: EarlyStoppingConfig | None = None
+    entropy_regularization: EntropyRegConfig | None = None
 
     def __post_init__(self) -> None:
         if self.amp not in AMP_DTYPES:
@@ -278,7 +281,7 @@ def save_checkpoint(model, tok, optimizer, scheduler, step: int, checkpoint_dir:
 class TrainResult:
     """Historiales del entrenamiento en formato largo."""
 
-    log: pd.DataFrame       # step, lr, loss, grad_norm (pérdida media del intervalo de log)
+    log: pd.DataFrame       # step, lr, loss, grad_norm [, reg_entropy] (medias del intervalo)
     eval: pd.DataFrame      # step, eval_loss, perplexity
     layers: pd.DataFrame    # step, layer, depth, métricas...
 
@@ -307,11 +310,20 @@ def train(
     script vaya escribiendo los CSV). Los checkpoints se guardan cada ``save_every`` pasos y
     al completar el presupuesto si ``checkpoint_dir`` no es ``None``. Con parada
     temprana se guarda también cada nuevo mejor checkpoint admisible.
+
+    Con ``cfg.entropy_regularization`` (lambda, capas L_b, alpha) la pérdida optimizada es
+    loss_LM - lambda * sum_{l in L_b} S_alpha(Z_l) (``layercollapse.regularization``); la
+    columna ``loss`` del log sigue siendo loss_LM y ``reg_entropy`` registra la suma de
+    entropías. Con ``layers: auto`` L_b = {capa de máxima compresión en el paso 0}.
     """
     stopping = EarlyStopping(cfg.early_stopping) if cfg.early_stopping is not None else None
-    if stopping is not None:
+    reg = cfg.entropy_regularization
+    reg_layers: list[int] = [] if reg is None or reg.layers == "auto" else list(reg.layers)
+    needs_entropy = stopping is not None or (reg is not None and reg.layers == "auto")
+    if needs_entropy:
         if not prompts:
-            raise ValueError("early_stopping requiere prompts para medir la entropía")
+            raise ValueError("early_stopping y entropy_regularization.layers=auto requieren "
+                             "prompts para medir la entropía")
         if "prompt_entropy" not in metric_names:
             metric_names = [*metric_names, "prompt_entropy"]
 
@@ -333,13 +345,14 @@ def train(
     use_scaler = cfg.amp == "fp16" and device.type == "cuda"
     scaler = _grad_scaler(use_scaler)
 
+    log_columns = ["step", "lr", "loss", "grad_norm"] + (["reg_entropy"] if reg else [])
     log_rows: list[dict] = []
     eval_rows: list[dict] = []
     layer_frames: list[pd.DataFrame] = []
 
     def result() -> TrainResult:
         layers = pd.concat(layer_frames, ignore_index=True) if layer_frames else pd.DataFrame()
-        log = pd.DataFrame(log_rows, columns=["step", "lr", "loss", "grad_norm"])
+        log = pd.DataFrame(log_rows, columns=log_columns)
         return TrainResult(log, pd.DataFrame(eval_rows), layers)
 
     def run_eval(step: int) -> bool:
@@ -371,6 +384,11 @@ def train(
             )
             if improved and checkpoint_dir is not None:
                 save_checkpoint(model, tok, optimizer, scheduler, step, checkpoint_dir)
+        if reg is not None and not reg_layers:
+            # layers: auto -> capa de máxima compresión medida antes de entrenar.
+            reg_layers.append(compression_layer(frame["prompt_entropy"], frame["layer"]))
+        if reg is not None:
+            row["reg_layers"] = " ".join(map(str, reg_layers))
         eval_rows.append(row)
         return stop_reason is not None
 
@@ -381,15 +399,24 @@ def train(
         model.eval()
         return result()
     batches = _batches(len(train_blocks), cfg.batch_size, generator)
-    running_loss, running_count = 0.0, 0
+    running_loss, running_reg, running_count = 0.0, 0.0, 0
     for step in range(1, cfg.max_steps + 1):
         optimizer.zero_grad(set_to_none=True)
-        step_loss = 0.0
+        step_loss, step_reg = 0.0, 0.0
         for _ in range(cfg.grad_accum_steps):
             batch = train_blocks[next(batches)].to(device)
             with _autocast(device, cfg.amp):
-                loss = model(input_ids=batch, labels=batch, use_cache=False).loss
-            scaler.scale(loss / cfg.grad_accum_steps).backward()
+                out = model(input_ids=batch, labels=batch, use_cache=False,
+                            output_hidden_states=reg is not None)
+            loss = out.loss
+            total = loss
+            if reg is not None:
+                # Fuera de autocast: la entropía se calcula en float64. Los bloques de
+                # pack_texts no tienen padding, así que no hace falta attention_mask.
+                entropy = bottleneck_entropy(out.hidden_states, reg_layers, reg.alpha)
+                total = loss - reg.weight * entropy.to(loss.dtype)
+                step_reg += entropy.detach().item() / cfg.grad_accum_steps
+            scaler.scale(total / cfg.grad_accum_steps).backward()
             step_loss += loss.detach().float().item() / cfg.grad_accum_steps
         scaler.unscale_(optimizer)
         grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
@@ -403,13 +430,17 @@ def train(
             scheduler.step()
 
         running_loss += step_loss
+        running_reg += step_reg
         running_count += 1
         should_eval = step % cfg.eval_every == 0 or step == cfg.max_steps
         should_stop = should_eval and run_eval(step)
         if step % cfg.log_every == 0 or step == cfg.max_steps or should_stop:
-            log_rows.append({"step": step, "lr": lr, "loss": running_loss / running_count,
-                             "grad_norm": float(grad_norm)})
-            running_loss, running_count = 0.0, 0
+            log_row = {"step": step, "lr": lr, "loss": running_loss / running_count,
+                       "grad_norm": float(grad_norm)}
+            if reg is not None:
+                log_row["reg_entropy"] = running_reg / running_count
+            log_rows.append(log_row)
+            running_loss, running_reg, running_count = 0.0, 0.0, 0
         if should_eval and on_eval is not None:
             on_eval(result())
         if checkpoint_dir is not None and (
