@@ -1,7 +1,7 @@
 """Regularizador de entropía por capa en el cuello de botella de compresión (fase 3).
 
 Mitigación de la sobre-compresión (``docs/plan.md``): se penaliza la caída de la entropía
-matricial de prompt en las capas cuello de botella ``L_b`` sin tocar la capa final,
+matricial de prompt en las capas cuello de botella ``L_b``,
 
     loss = loss_LM - lambda * sum_{l in L_b} S_alpha(Z_l),
 
@@ -9,6 +9,11 @@ con S_alpha la entropía de Rényi de la Gram normalizada (Skean et al., 2025, *
 layer*, sec. 3; misma definición que ``metrics.matrix_entropy``) promediada sobre los
 prompts del lote. Aquí se calcula como tensor diferenciable (``metrics.matrix_entropy``
 devuelve un ``float`` y no propaga gradientes).
+
+La idea es actuar sobre las capas intermedias y no sobre la final, pero nada lo impone:
+una lista explícita en ``layers`` puede incluir la capa L, y con ``layers: auto`` la capa
+de máxima compresión detectada en el paso 0 también puede ser la final. Si el experimento
+exige dejarla libre, conviene fijar ``layers`` a mano.
 """
 
 from __future__ import annotations
@@ -46,21 +51,32 @@ def differentiable_matrix_entropy(
     dS_1/dlambda_i = -(log lambda_i + 1), que diverge en lambda_i = 0 (Z de rango bajo); se
     evita acotando lambda_i >= ``eps`` dentro del logaritmo.
 
+    K se forma como Zn Zn^T con Zn = Z / ||Z||_F (equivalente a dividir por la traza, pero
+    sin acotar la traza ni ||Z^T Z||_F^2, lo que rompería la invariancia a escala para
+    activaciones pequeñas). Para Z = 0 se define S = 0 con gradiente nulo.
+
     Con ``normalize=True`` se divide por log(min(N, D)) para que el valor esté en [0, 1],
     igual que ``metrics.matrix_entropy`` (y así lambda no depende de la longitud de secuencia).
     """
     if Z.ndim != 2:
         raise ValueError("differentiable_matrix_entropy espera Z de forma (N, D)")
-    Z = Z.double()
-    G = Z @ Z.T if Z.shape[0] <= Z.shape[1] else Z.T @ Z
-    trace = torch.diagonal(G).sum().clamp_min(eps)
-    if math.isclose(alpha, 2.0):
-        H = -torch.log((G * G).sum().clamp_min(eps) / trace**2)
-    elif math.isclose(alpha, 1.0):
-        lam = torch.linalg.eigvalsh(G).clamp_min(0.0) / trace
-        H = -(lam * torch.log(lam.clamp_min(eps))).sum()
-    else:
+    if not any(math.isclose(alpha, a) for a in SUPPORTED_ALPHAS):
         raise ValueError(f"alpha debe ser uno de {SUPPORTED_ALPHAS}: {alpha}")
+    Z = Z.double()
+    # Se normaliza Z por su norma de Frobenius *antes* de formar la Gram: tr(Zn Zn^T) = 1,
+    # así que K = Zn Zn^T sin dividir por la traza ni acotarla (S es invariante a escala
+    # para cualquier Z != 0). Z = 0 no tiene espectro definido: se define S(0) = 0 con
+    # gradiente nulo (``torch.where`` evita sincronizar con la CPU y los NaN en backward).
+    norm = torch.linalg.matrix_norm(Z)
+    nonzero = norm > 0
+    Zn = Z / torch.where(nonzero, norm, torch.ones_like(norm))
+    K = Zn @ Zn.T if Z.shape[0] <= Z.shape[1] else Zn.T @ Zn
+    if math.isclose(alpha, 2.0):
+        purity = (K * K).sum()             # tr(K^2) in [1/r, 1] si Z != 0
+        H = -torch.log(torch.where(nonzero, purity, torch.ones_like(purity)))
+    else:
+        lam = torch.linalg.eigvalsh(K).clamp_min(0.0)
+        H = -(lam * torch.log(lam.clamp_min(eps))).sum()
     if normalize:
         r = min(Z.shape)
         H = H / math.log(r) if r > 1 else H * 0

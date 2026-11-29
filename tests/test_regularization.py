@@ -61,6 +61,33 @@ def test_gradient_finite_for_rank_one() -> None:
 
 
 @pytest.mark.parametrize("alpha", [1.0, 2.0])
+@pytest.mark.parametrize("scale", [1e-8, 1e-4, 1.0, 1e4])
+def test_scale_invariance(alpha: float, scale: float) -> None:
+    # S(cZ) = S(Z): K = Z Z^T / tr(Z Z^T) no depende de c. Caso de la revisión:
+    # Z = c I_2 tiene espectro plano -> S = 1 y gradiente nulo para cualquier c > 0.
+    eye = (scale * torch.eye(2, dtype=torch.float64)).requires_grad_()
+    value = differentiable_matrix_entropy(eye, alpha)
+    assert value.item() == pytest.approx(1.0, abs=1e-9)
+    (grad,) = torch.autograd.grad(value, eye)
+    assert grad.abs().max().item() < 1e-6
+    torch.manual_seed(5)
+    Z = torch.randn(6, 4, dtype=torch.float64)
+    reference = differentiable_matrix_entropy(Z, alpha).item()
+    assert differentiable_matrix_entropy(scale * Z, alpha).item() == pytest.approx(
+        reference, rel=1e-9)
+
+
+@pytest.mark.parametrize("alpha", [1.0, 2.0])
+def test_zero_matrix_defined(alpha: float) -> None:
+    # Z = 0 no tiene espectro: se define S(0) = 0 con gradiente nulo (sin NaN).
+    Z = torch.zeros(4, 3, dtype=torch.float64, requires_grad=True)
+    value = differentiable_matrix_entropy(Z, alpha)
+    assert value.item() == 0.0
+    (grad,) = torch.autograd.grad(value, Z)
+    assert torch.equal(grad, torch.zeros_like(grad))
+
+
+@pytest.mark.parametrize("alpha", [1.0, 2.0])
 def test_value_matches_matrix_entropy(alpha: float) -> None:
     torch.manual_seed(2)
     Z = torch.randn(10, 6)
