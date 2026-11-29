@@ -26,12 +26,12 @@ from layercollapse.metrics import (
     effective_rank,
     infonce,
     lidar,
-    matrix_entropy,
+    prompt_entropy,
 )
 from layercollapse.models import batched_hidden_states, hidden_states, load_model
 
 METRICS = {
-    "prompt_entropy": lambda Z, cfg: matrix_entropy(Z, alpha=cfg["metrics"]["alpha"]),
+    "prompt_entropy": lambda Z, cfg: prompt_entropy(Z, alpha=cfg["metrics"]["alpha"]),
     "effective_rank": lambda Z, cfg: effective_rank(Z),
     "curvature": lambda Z, cfg: curvature(Z),
 }

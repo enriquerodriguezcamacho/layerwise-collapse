@@ -12,7 +12,7 @@ import torch
 import yaml
 
 from layercollapse.config import load_config
-from layercollapse.metrics import dataset_entropy, matrix_entropy
+from layercollapse.metrics import dataset_entropy, matrix_entropy, prompt_entropy
 from layercollapse.models import hidden_states, load_model
 from layercollapse.train import TrainConfig, layer_metrics, lr_factor, pack_texts
 from layercollapse import train as train_mod
@@ -57,12 +57,28 @@ def test_layer_metrics_matches_direct_computation(tiny_gpt_neox, tiny_tokenizer)
     # Con padding en el lote, el resultado coincide con procesar cada prompt por separado.
     states = [hidden_states(tiny_gpt_neox, tiny_tokenizer, p) for p in prompts]
     for layer in range(3):
+        # La monitorización del entrenamiento usa la entropía sin preprocesar (es la señal de
+        # los controles: umbral, mejor checkpoint y capa auto del regularizador).
         expected = sum(matrix_entropy(s[layer]) for s in states) / len(states)
         assert df.loc[layer, "prompt_entropy"] == pytest.approx(expected, rel=1e-5)
         R = torch.stack([s[layer].mean(dim=0) for s in states])
-        assert df.loc[layer, "dataset_entropy"] == pytest.approx(dataset_entropy(R), rel=1e-5)
+        assert df.loc[layer, "dataset_entropy"] == pytest.approx(
+            dataset_entropy(R, preprocess=False), rel=1e-5)
     with pytest.raises(ValueError):
         layer_metrics(tiny_gpt_neox, tiny_tokenizer, prompts, ["infonce"])
+
+
+def test_train_monitoring_uses_raw_entropy_not_preprocessed() -> None:
+    # Filas = dirección común grande + ruido pequeño: la entropía sin preprocesar es ~0 y la
+    # centrada y normalizada es alta. Los controles del entrenamiento deben ver la primera.
+    torch.manual_seed(0)
+    Z = 100.0 * torch.ones(6, 16) + 0.01 * torch.randn(6, 16)
+    raw = train_mod.PROMPT_METRICS["prompt_entropy"](Z, 1.0)
+    assert raw == pytest.approx(matrix_entropy(Z), abs=1e-12)
+    assert raw < 0.05 and prompt_entropy(Z) > 0.5
+    raw_ds = train_mod.DATASET_METRICS["dataset_entropy"](Z, 1.0)
+    assert raw_ds == pytest.approx(dataset_entropy(Z, preprocess=False), abs=1e-12)
+    assert raw_ds < 0.05 and dataset_entropy(Z) > 0.5
 
 
 def test_train_config_validates() -> None:

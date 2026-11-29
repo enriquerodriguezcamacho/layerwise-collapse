@@ -72,7 +72,9 @@ def compression_layer(
 
         l_c = argmin_{l in 1..L} H(Z_l)
 
-    con H la entropía de prompt (``metrics.matrix_entropy``) media sobre prompts. Con
+    con H la columna ``prompt_entropy`` media sobre prompts: ``metrics.prompt_entropy`` en
+    ``extract_metrics`` y la entropía sin preprocesar (``metrics.matrix_entropy``) durante el
+    entrenamiento (``train.PROMPT_METRICS``, pendiente P1 de docs/auditoria.md). Con
     ``skip_embeddings`` se excluye la capa 0, que no es un bloque del modelo. En caso de
     empate se devuelve la capa menos profunda.
 

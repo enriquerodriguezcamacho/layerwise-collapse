@@ -11,17 +11,25 @@ import math
 import torch
 import torch.nn.functional as F
 
+# Tolerancia relativa (respecto a la escala de los datos) para considerar nulo un vector
+# centrado (filas iguales a la media, dispersión entre clases nula) salvo redondeo.
+_NULL_REL_TOL = 1e-12
 
-def _normalized_gram_eigvals(Z: torch.Tensor, eps: float = 1e-12) -> torch.Tensor:
+def _normalized_gram_eigvals(Z: torch.Tensor) -> torch.Tensor:
     """Autovalores de K = Z Z^T / tr(Z Z^T), que suman 1.
 
     Los autovalores no nulos de Z Z^T coinciden con los de Z^T Z, así que se usa
-    la matriz más pequeña de las dos.
+    la matriz más pequeña de las dos. Si la traza es nula (Z = 0) devuelve un vector de
+    ceros; cualquier traza positiva, por pequeña que sea, se divide tal cual (sin un mínimo
+    absoluto en el denominador, que rompía la invariancia ante reescalado de Z).
     """
     Z = Z.double()
     G = Z @ Z.T if Z.shape[0] <= Z.shape[1] else Z.T @ Z
     lam = torch.linalg.eigvalsh(G).clamp_min(0.0)
-    return lam / lam.sum().clamp_min(eps)
+    total = lam.sum()
+    if total <= 0:
+        return torch.zeros_like(lam)
+    return lam / total
 
 
 def matrix_entropy(Z: torch.Tensor, alpha: float = 1.0, normalize: bool = True) -> float:
@@ -30,12 +38,17 @@ def matrix_entropy(Z: torch.Tensor, alpha: float = 1.0, normalize: bool = True) 
     S_alpha(K) = 1/(1-alpha) * log sum_i lambda_i^alpha   (alpha != 1)
     S_1(K)     = -sum_i lambda_i log lambda_i              (límite alpha -> 1)
 
-    Con ``normalize=True`` se divide por log(rango máximo) para obtener un valor en [0, 1].
-    Aplicada a los tokens de un prompt es la "prompt entropy" del paper; aplicada a las
-    representaciones promedio de muchos prompts es la "dataset entropy".
+    Con ``normalize=True`` se divide por log(min(N, D)) (rango máximo) para obtener un valor
+    en [0, 1]. Es la fórmula sobre ``Z`` tal cual, sin preprocesado: la "prompt entropy" y la
+    "dataset entropy" del paper la aplican tras centrar y normalizar filas (ver
+    ``prompt_entropy`` y ``dataset_entropy``).
     """
     lam = _normalized_gram_eigvals(Z)
     lam = lam[lam > 0]
+    if lam.numel() == 0:
+        # Z = 0 (p. ej. colapso total tras centrar): sin información, entropía 0 para todo
+        # alpha (sin esto, alpha != 1 daba log(0) / (1 - alpha) = inf).
+        return 0.0
     if abs(alpha - 1.0) < 1e-8:
         H = -(lam * lam.log()).sum()
     else:
@@ -46,34 +59,110 @@ def matrix_entropy(Z: torch.Tensor, alpha: float = 1.0, normalize: bool = True) 
     return H.item()
 
 
+def center_and_normalize_rows(Z: torch.Tensor, eps: float = 1e-12) -> torch.Tensor:
+    """Preprocesado de la implementación de referencia de Skean et al. (2025)
+    (``normalize`` en ``experiments/utils/metrics/metric_functions.py`` de
+    OFSkean/information_flow), previo a la entropía de prompt y de dataset:
+
+        z~_i = z_i - (1/N) sum_j z_j,     z_i <- z~_i / ||z~_i||
+
+    ``Z`` tiene forma (N, D). Sin él, una dirección media común a todas las filas (típica de
+    los residuales de los LLMs) domina el espectro de la Gram y la entropía sale ~0 aunque las
+    filas difieran. Diferencia deliberada: una fila que queda nula tras centrar (norma <=
+    1e-12 * max_i ||z_i||, es decir, igual a la media salvo redondeo) se deja a 0; la
+    referencia divide por cero (NaN) o normaliza el ruido de redondeo. Las filas no nulas se
+    dividen por su norma real (sin mínimo absoluto), así que el resultado es invariante a
+    reescalar Z por cualquier factor positivo. Con N = 0 devuelve la matriz vacía. Devuelve
+    float64. ``eps`` se conserva por compatibilidad y no interviene.
+    """
+    Z = Z.double()
+    if Z.shape[0] == 0:
+        return Z.clone()
+    C = Z - Z.mean(dim=0, keepdim=True)
+    norms = C.norm(dim=-1, keepdim=True)
+    scale = Z.norm(dim=-1).max()
+    null = (norms <= _NULL_REL_TOL * scale) | (norms == 0)
+    safe = torch.where(null, torch.ones_like(norms), norms)
+    return torch.where(null, torch.zeros_like(C), C / safe)
+
+
+def prompt_entropy(Z: torch.Tensor, alpha: float = 1.0, normalize: bool = True) -> float:
+    """Entropía de prompt (Skean et al., 2025, *Layer by layer*, sec. 3.2; ``compute_entropy``
+    de la implementación de referencia): ``matrix_entropy`` sobre los tokens de un prompt
+    tras ``center_and_normalize_rows``.
+
+        Z~ = centrar y normalizar en L2 las filas de Z (N, D);  K = Z~ Z~^T / tr(Z~ Z~^T)
+        S_alpha(K) / log(min(N, D))
+
+    La normalización ``min(log N, log D)`` es la opción ``maxEntropy`` (la que usa la
+    referencia por defecto). Tras centrar, rango(Z~) <= N - 1, así que el máximo alcanzable con
+    N <= D es log(N-1)/log(N) < 1; se mantiene el divisor de la referencia para comparar.
+    Es invariante a sumar un mismo vector a todos los tokens.
+
+    Diferencia deliberada: la referencia aplica ``torch.clamp(cov, min=0)`` a la Gram
+    *elemento a elemento* antes de los autovalores. Eso no es truncar el espectro: anula los
+    productos escalares negativos entre tokens, con lo que la matriz deja de ser semidefinida
+    positiva y el resultado depende de si se forma Z~ Z~^T o Z~^T Z~ (que tienen el mismo
+    espectro no nulo). Aquí solo se truncan a 0 los *autovalores* negativos de redondeo.
+    """
+    return matrix_entropy(center_and_normalize_rows(Z), alpha=alpha, normalize=normalize)
+
+
 def effective_rank(Z: torch.Tensor, center: bool = False) -> float:
     """Rango efectivo (Roy & Vetterli, 2007): exp(entropía de Shannon de los
     valores singulares normalizados). Vale 1 si hay colapso total y min(N, D) si el
     espectro es plano.
+
+        erank(Z) = exp(-sum_i p_i log p_i),   p_i = sigma_i(Z) / sum_j sigma_j(Z)
+
+    No forma parte de las métricas de Skean et al. (2025) (la referencia usa dimensión
+    intrínseca TwoNN). Diferencia deliberada: por defecto se calcula sobre Z *sin* centrar ni
+    normalizar filas, para que detecte el colapso hacia una dirección común (que el centrado
+    de ``prompt_entropy`` elimina por construcción). ``center=True`` resta la media de filas.
+
+    Los valores singulares se dividen por su suma real (sin mínimo absoluto), así que el
+    resultado es invariante a escala. Convención: un espectro nulo (Z = 0, o filas iguales con
+    ``center=True``, salvo redondeo: sum_i sigma_i <= 1e-12 * max_i ||z_i||) da 1, el mismo
+    valor que el colapso a una dirección.
     """
     Z = Z.double()
+    if Z.numel() == 0:
+        return 1.0
+    scale = Z.norm(dim=-1).max()
     if center:
         Z = Z - Z.mean(dim=0, keepdim=True)
     s = torch.linalg.svdvals(Z)
-    p = s / s.sum().clamp_min(1e-12)
+    total = s.sum()
+    # Nulo salvo redondeo, relativo a la escala de los datos (como center_and_normalize_rows).
+    if total <= 0 or total <= _NULL_REL_TOL * scale:
+        return 1.0
+    p = s / total
     p = p[p > 0]
     return torch.exp(-(p * p.log()).sum()).item()
 
 
-def dataset_entropy(reps: torch.Tensor, alpha: float = 1.0, normalize: bool = True) -> float:
+def dataset_entropy(
+    reps: torch.Tensor, alpha: float = 1.0, normalize: bool = True, preprocess: bool = True,
+) -> float:
     """Entropía de dataset (Skean et al., 2025, *Layer by layer*, sec. 3: "dataset entropy").
 
     ``reps`` tiene forma (P, D): fila p = media sobre los tokens (sin padding) del prompt p,
-    z̄_p = (1/N_p) sum_t z_{p,t}. Con R = [z̄_1; ...; z̄_P] se toma la Gram
-    K = R R^T / tr(R R^T) y se aplica la entropía matricial de Rényi:
+    z̄_p = (1/N_p) sum_t z_{p,t}. Con R = [z̄_1; ...; z̄_P], centrada sobre los prompts y con
+    filas normalizadas en L2 (``center_and_normalize_rows``, como la referencia), se toma la
+    Gram K = R R^T / tr(R R^T) y se aplica la entropía matricial de Rényi:
 
     S_alpha(K) = 1/(1-alpha) * log sum_i lambda_i(K)^alpha   (S_1 = -sum_i lambda_i log lambda_i)
 
-    normalizada por log(min(P, D)). Vale 0 si todas las medias son colineales (el modelo
-    no distingue prompts) y 1 si son ortogonales con la misma norma.
+    normalizada por log(min(P, D)). Vale 0 si todas las medias son iguales (el modelo
+    no distingue prompts); P medias ortogonales de igual norma dan log(P-1)/log(min(P, D)).
+    Diferencia deliberada: la referencia centra por lote de inferencia; aquí se centra sobre
+    los P prompts a la vez (no depende de ``runtime.batch_size``). Con ``preprocess=False`` se
+    usa R sin centrar ni normalizar (definición literal de la Gram, sin preprocesado).
     """
     if reps.ndim != 2:
         raise ValueError("dataset_entropy espera reps de forma (P, D)")
+    if preprocess:
+        reps = center_and_normalize_rows(reps)
     return matrix_entropy(reps, alpha=alpha, normalize=normalize)
 
 
@@ -92,19 +181,34 @@ def curvature(Z: torch.Tensor, eps: float = 1e-12) -> float:
     """Curvatura media de la trayectoria de tokens (en radianes).
 
     v_k = z_{k+1} - z_k ;  c_k = arccos( <v_k, v_{k+1}> / (||v_k|| ||v_{k+1}||) )
-    Devuelve la media de c_k. Requiere N >= 3.
+    Devuelve la media de c_k en [0, pi]. Requiere N >= 3. Es la curvatura de Hosseini &
+    Fedorenko (2023) que usa Skean et al. (2025, sec. 3.2).
+
+    Diferencias deliberadas con ``compute_curvature`` de la implementación de referencia:
+    (1) la referencia usa |<v_k, v_{k+1}>| (ángulos en [0, pi/2], un giro de 180° cuenta como
+    recta); aquí se usa el coseno con signo, como en la definición del paper; (2) la
+    referencia normaliza antes las filas de Z (centrado + L2); aquí se mide la trayectoria
+    original; (3) con N < 3 la referencia devuelve 0 y aquí se lanza un error.
+
+    Convención para desplazamientos nulos (como la referencia): si ||v_k|| o ||v_{k+1}|| es
+    nulo (tokens consecutivos iguales salvo redondeo: norma <= 1e-12 * max_i ||z_i||), el
+    ángulo está indefinido y se toma c_k = 0; el par cuenta en la media. Así una trayectoria
+    constante (colapso total) tiene curvatura 0 y no pi/2.
     """
     if Z.shape[0] < 3:
         raise ValueError("curvature necesita al menos 3 tokens")
-    V = (Z[1:] - Z[:-1]).double()
+    Z = Z.double()
+    V = Z[1:] - Z[:-1]
+    norms = V.norm(dim=1)
+    scale = Z.norm(dim=1).max().clamp_min(eps)
+    null = norms <= _NULL_REL_TOL * scale
     num = (V[:-1] * V[1:]).sum(dim=1)
-    den = V[:-1].norm(dim=1) * V[1:].norm(dim=1)
-    cos = (num / den.clamp_min(eps)).clamp(-1.0, 1.0)
+    den = norms[:-1] * norms[1:]
+    defined = ~(null[:-1] | null[1:])
+    cos = torch.ones_like(num)
+    cos[defined] = (num[defined] / den[defined]).clamp(-1.0, 1.0)
     return torch.arccos(cos).mean().item()
 
-
-# Tolerancia relativa (respecto a max |z|) para considerar nula la dispersión entre clases.
-_NULL_REL_TOL = 1e-12
 
 
 def _check_views(views: torch.Tensor, name: str, min_views: int = 2) -> torch.Tensor:
@@ -184,6 +288,10 @@ def infonce(views: torch.Tensor, temperature: float = 0.1) -> float:
     los negativos, las vistas de los demás prompts. Valores bajos = más invarianza y más
     separación entre prompts. Casos de referencia: vistas idénticas y prompts ortogonales dan
     log(1 + (P-1) e^{-1/tau}); representaciones colapsadas (todas iguales) dan log P.
+
+    Diferencia deliberada con ``compute_infonce`` de la referencia: allí solo se calcula
+    L_ab con a = 1, b = 2 (no simétrica); aquí se promedia sobre los pares ordenados, que con
+    K = 2 es (L_12 + L_21) / 2. Misma temperatura por defecto (0.1).
     """
     if temperature <= 0:
         raise ValueError("temperature debe ser positiva")
@@ -223,6 +331,17 @@ def lidar(views: torch.Tensor, delta: float = 1e-4, tol: float = 1e-10) -> float
     que ``effective_rank``.
     Vale 1 si las medias de clase varían en una sola dirección y crece con el número de
     direcciones discriminantes (como máximo min(P-1, D)).
+
+    Comparación con ``compute_LDA_matrix``/``compute_lidar`` de la referencia: mismo
+    delta = 1e-4 y mismo divisor P K en Sigma_w; allí Sigma_b se divide por P (no P-1), lo que
+    solo reescala Sigma_lidar y no cambia LiDAR (los p_k están normalizados). La referencia
+    devuelve una entropía matricial de Rényi S_alpha de Sigma_lidar (vía
+    ``repitl.matrixAlphaEntropy``) con alpha configurable (1 por defecto) en vez de su
+    exponencial, y por defecto la divide por min(log P, log D) (normalización ``maxEntropy``).
+    Con alpha = 1, referencia = log(LiDAR) / min(log P, log D): una transformación monótona con
+    P y D fijos, pero los valores absolutos no son comparables y, entre configuraciones con
+    distinto P o D, el divisor cambia. Aquí solo se implementa alpha = 1 sin normalizar (la
+    definición de Thilak et al.).
     """
     V = _check_views(views, "lidar")
     P, K, D = V.shape
@@ -268,6 +387,22 @@ def dime(views: torch.Tensor, alpha: float = 1.0, num_permutations: int = 10, se
     Valores altos = las vistas emparejadas comparten más información que las desemparejadas.
     Vale 0 si las representaciones colapsan (K = matriz de unos) y ~0 si las vistas son
     independientes entre sí.
+
+    Comparación con ``compute_dime`` de la referencia (que delega en ``repitl.doe`` con
+    ``n_iters=10``, presumiblemente el número de permutaciones; no verificado porque
+    ``repitl`` es externo). Coincide en que, con P <= D y vistas pasadas por ``center_views``
+    (filas de norma 1), la Gram lineal de la referencia es el kernel coseno de aquí. Diferencias
+    deliberadas, observables en los valores:
+
+    1. La referencia exige exactamente dos vistas (``assert NUM_AUG == 2``); aquí se admiten
+       K >= 2 y se promedia sobre los K(K-1)/2 pares (con K = 2 es el mismo par).
+    2. Con P > D la referencia usa la Gram de *características* H^T H (D, D) en lugar de la de
+       prompts H H^T (P, P). Comparten espectro no nulo, pero el producto de Hadamard (entropía
+       conjunta) y la permutación de filas no se trasladan de una a otra: en la Gram D x D la
+       permutación reordena características, no desempareja prompts. Aquí siempre se usa la
+       Gram (P, P) y se permutan prompts, que es la definición de la ec. 8.
+    3. La referencia divide por defecto por min(log P, log D) (``maxEntropy``); aquí se
+       devuelve la diferencia de entropías sin normalizar (en nats).
     """
     if num_permutations < 1:
         raise ValueError("num_permutations debe ser >= 1")

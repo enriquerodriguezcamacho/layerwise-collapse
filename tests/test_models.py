@@ -88,6 +88,20 @@ def test_right_padding_is_removed(tiny_model, random_input_ids):
         torch.testing.assert_close(x, y, rtol=1e-4, atol=1e-5)
 
 
+def test_left_padding_is_removed_in_single_prompt_path(tiny_model, random_input_ids):
+    """Auditoría (#40): con padding a la izquierda en el camino por prompt, las posiciones y el
+    estado causal (Mamba) deben coincidir con los del prompt sin padding."""
+    n, pad = 9, 4
+    ids = random_input_ids(n_tokens=n)
+    padded = torch.cat([torch.zeros(1, pad, dtype=ids.dtype), ids], dim=1)
+    mask = torch.cat([torch.zeros(1, pad), torch.ones(1, n)], dim=1).long()
+    ref = hidden_states(tiny_model, input_ids=ids)
+    got = hidden_states(tiny_model, input_ids=padded, attention_mask=mask)
+    for x, y in zip(ref, got):
+        assert y.shape == (n, HIDDEN_SIZE)
+        torch.testing.assert_close(x, y, rtol=1e-4, atol=1e-5)
+
+
 def test_text_and_input_ids_agree(tiny_gpt_neox, tiny_tokenizer):
     text = "Layer by layer, hello world!"
     from_text = hidden_states(tiny_gpt_neox, tiny_tokenizer, text, torch.device("cpu"), max_length=64)

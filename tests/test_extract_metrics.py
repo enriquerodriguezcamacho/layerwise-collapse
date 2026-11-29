@@ -9,7 +9,14 @@ import pytest
 import torch
 import yaml
 
-from layercollapse.metrics import center_views, dataset_effective_rank, dataset_entropy, infonce
+from layercollapse.metrics import (
+    center_and_normalize_rows,
+    center_views,
+    dataset_effective_rank,
+    dataset_entropy,
+    infonce,
+    matrix_entropy,
+)
 from layercollapse.models import hidden_states
 from scripts import extract_metrics
 
@@ -92,6 +99,20 @@ def test_cli_writes_dataset_metrics_and_depth(tmp_path, monkeypatch, tiny_gpt_ne
     expected_r = [dataset_effective_rank(R) for R in reps]
     assert per_layer["dataset_entropy"].tolist() == pytest.approx(expected_H, abs=1e-4)
     assert per_layer["dataset_effective_rank"].tolist() == pytest.approx(expected_r, abs=1e-4)
+    # Dataset entropy como en la referencia: medias centradas sobre prompts y normalizadas.
+    expected_ref = [matrix_entropy(center_and_normalize_rows(R)) for R in reps]
+    assert per_layer["dataset_entropy"].tolist() == pytest.approx(expected_ref, abs=1e-4)
+
+    # Prompt entropy: tokens de cada prompt centrados y normalizados antes de la Gram, como
+    # ``normalize`` + ``compute_entropy`` de Skean et al. (antes se usaba Z sin preprocesar).
+    states = [hidden_states(tiny_gpt_neox, tiny_tokenizer, text) for text in prompts]
+    for layer in range(num_layers + 1):
+        got = per_prompt[per_prompt["layer"] == layer]["prompt_entropy"].tolist()
+        Zs = [s[layer] for s in states]
+        ref = [matrix_entropy(center_and_normalize_rows(Z)) for Z in Zs]
+        raw = [matrix_entropy(Z) for Z in Zs]
+        assert got == pytest.approx(ref, abs=1e-4)
+        assert got != pytest.approx(raw, abs=1e-4)
 
 
 def test_cli_rejects_unknown_metric(tmp_path, monkeypatch):
