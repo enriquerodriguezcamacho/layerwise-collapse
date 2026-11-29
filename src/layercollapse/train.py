@@ -30,7 +30,7 @@ from layercollapse.metrics import (
     effective_rank,
     matrix_entropy,
 )
-from layercollapse.models import batched_hidden_states
+from layercollapse.models import batched_hidden_states, forward_with_hidden_states
 from layercollapse.regularization import EntropyRegConfig, bottleneck_entropy
 
 # Métricas por prompt: se promedian sobre los prompts en cada capa.
@@ -406,8 +406,13 @@ def train(
         for _ in range(cfg.grad_accum_steps):
             batch = train_blocks[next(batches)].to(device)
             with _autocast(device, cfg.amp):
-                out = model(input_ids=batch, labels=batch, use_cache=False,
-                            output_hidden_states=reg is not None)
+                if reg is None:
+                    out = model(input_ids=batch, labels=batch, use_cache=False,
+                                output_hidden_states=False)
+                else:
+                    out = forward_with_hidden_states(
+                        model, input_ids=batch, labels=batch, use_cache=False,
+                    )
             loss = out.loss
             total = loss
             if reg is not None:

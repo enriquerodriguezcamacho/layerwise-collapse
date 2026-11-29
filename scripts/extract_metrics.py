@@ -137,7 +137,10 @@ def extract_metrics(cfg: dict[str, Any]) -> tuple[pd.DataFrame, dict[str, str | 
     augmentation_names = [n for n in compute if n in AUGMENTATION_METRICS]
 
     m = cfg["model"]
-    model, tok, dev = load_model(m["name"], m["revision"], m["dtype"], cfg["runtime"]["device"])
+    model, tok, dev = load_model(
+        m["name"], m["revision"], m["dtype"], cfg["runtime"]["device"],
+        final_layer=m.get("final_layer", "pre_norm"),
+    )
     d = cfg["data"]
     prompts = load_prompts(d["dataset"], d.get("subset"), d["split"], d["num_prompts"])
 

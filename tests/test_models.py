@@ -7,7 +7,41 @@ import torch
 
 from conftest import HIDDEN_SIZE, build_tiny_model
 from layercollapse.metrics import curvature, effective_rank, matrix_entropy
-from layercollapse.models import batched_hidden_states, hidden_states
+from layercollapse.models import batched_hidden_states, hidden_states, load_model
+
+
+def test_final_layer_matches_norm_input_or_output(tiny_model, random_input_ids, monkeypatch):
+    ids = random_input_ids(n_tokens=8)
+    arch = tiny_model.config.model_type
+    final_norm = {
+        "gpt_neox": lambda: tiny_model.gpt_neox.final_layer_norm,
+        "llama": lambda: tiny_model.model.norm,
+        "mamba": lambda: tiny_model.backbone.norm_f,
+    }[arch]()
+    captured = []
+    with final_norm.register_forward_pre_hook(lambda _module, args: captured.append(args[0])):
+        with torch.no_grad():
+            original = tiny_model(input_ids=ids, output_hidden_states=True).hidden_states
+
+    pre_norm = hidden_states(tiny_model, input_ids=ids)
+    torch.testing.assert_close(pre_norm[-1], captured[0][0], rtol=0, atol=0)
+    assert not torch.allclose(pre_norm[-1], original[-1][0])
+    for actual, expected in zip(pre_norm[:-1], original[:-1]):
+        torch.testing.assert_close(actual, expected[0], rtol=0, atol=0)
+
+    # Reutiliza los mismos pesos para comprobar también la opción de carga.
+    with monkeypatch.context() as patch:
+        patch.setattr("layercollapse.models._build_tiny_model", lambda _arch: (tiny_model, None))
+        patch.setattr(tiny_model, "_layercollapse_final_layer", "pre_norm", raising=False)
+        model, _, _ = load_model(f"tiny:{arch}", device="cpu", final_layer="post_norm")
+        post_norm = hidden_states(model, input_ids=ids)
+    for actual, expected in zip(post_norm, original):
+        torch.testing.assert_close(actual, expected[0], rtol=0, atol=0)
+
+
+def test_load_model_rejects_invalid_final_layer():
+    with pytest.raises(ValueError, match="model.final_layer"):
+        load_model("tiny:gpt_neox", final_layer="invalid")
 
 
 def test_layer_count_and_shapes(tiny_model, random_input_ids):
@@ -78,8 +112,12 @@ def test_requires_ids_or_text(tiny_gpt_neox, random_input_ids):
 
 
 @pytest.mark.parametrize("padding_side", ["left", "right"])
-def test_batched_metrics_match_individual(tiny_model, tiny_tokenizer, monkeypatch, padding_side):
+@pytest.mark.parametrize("final_layer", ["pre_norm", "post_norm"])
+def test_batched_metrics_match_individual(
+    tiny_model, tiny_tokenizer, monkeypatch, padding_side, final_layer,
+):
     monkeypatch.setattr(tiny_tokenizer, "padding_side", padding_side)
+    monkeypatch.setattr(tiny_model, "_layercollapse_final_layer", final_layer, raising=False)
     texts = ["Hola", "Capa a capa", "Un prompt más largo"]
     max_length = 13
     got = batched_hidden_states(tiny_model, tiny_tokenizer, texts, max_length=max_length)

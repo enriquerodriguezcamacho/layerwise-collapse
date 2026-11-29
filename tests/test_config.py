@@ -24,6 +24,7 @@ def test_load_dgx_config(stem: str, name: str, family: str, batch_size: int) -> 
 
     assert cfg["model"] == {
         "name": name, "family": family, "revision": "main", "dtype": "bfloat16",
+        "final_layer": "pre_norm",
     }
     assert cfg["runtime"] == {"device": "cuda", "batch_size": batch_size, "seed": 0}
     assert cfg["output"] == {"dir": f"results/{stem}", "save_representations": False}

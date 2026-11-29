@@ -44,7 +44,10 @@ def probe(cfg: dict[str, Any]) -> pd.DataFrame:
     torch.manual_seed(seed)
     batch_size = cfg["runtime"].get("batch_size", 1)
     m, d, p = cfg["model"], cfg["probe_data"], cfg.get("probe", {})
-    model, tok, dev = load_model(m["name"], m["revision"], m["dtype"], cfg["runtime"]["device"])
+    model, tok, dev = load_model(
+        m["name"], m["revision"], m["dtype"], cfg["runtime"]["device"],
+        final_layer=m.get("final_layer", "pre_norm"),
+    )
     texts, labels = load_labeled_texts(
         d["dataset"], d.get("subset"), d["split"], d["num_examples"],
         d.get("text_field", "text"), d.get("label_field", "label"), seed,

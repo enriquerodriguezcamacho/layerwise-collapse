@@ -3,6 +3,7 @@ model:
   name: EleutherAI/pythia-70m      # alternativas: EleutherAI/pythia-410m, state-spaces/mamba-130m-hf
   revision: main                   # Pythia publica checkpoints intermedios: step1000, step143000, ...
   dtype: float32
+  final_layer: pre_norm            # pre_norm | post_norm (salida original de Hugging Face)
 
 data:
   dataset: Salesforce/wikitext     # id con organización: huggingface_hub reciente rechaza "wikitext"

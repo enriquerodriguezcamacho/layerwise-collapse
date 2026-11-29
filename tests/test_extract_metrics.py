@@ -28,7 +28,7 @@ def test_cli_batches_and_saves_prompt_means(tmp_path, monkeypatch, tiny_gpt_neox
     monkeypatch.setattr(sys, "argv", ["extract_metrics.py", "--config", str(config)])
     monkeypatch.setattr(extract_metrics, "load_prompts", lambda *args: prompts)
     monkeypatch.setattr(
-        extract_metrics, "load_model", lambda *args: (tiny_gpt_neox, tiny_tokenizer, "cpu"),
+        extract_metrics, "load_model", lambda *args, **kwargs: (tiny_gpt_neox, tiny_tokenizer, "cpu"),
     )
     batches = []
     original_extract = extract_metrics.batched_hidden_states
@@ -69,7 +69,7 @@ def test_cli_writes_dataset_metrics_and_depth(tmp_path, monkeypatch, tiny_gpt_ne
     monkeypatch.setattr(sys, "argv", ["extract_metrics.py", "--config", str(config)])
     monkeypatch.setattr(extract_metrics, "load_prompts", lambda *args: prompts)
     monkeypatch.setattr(
-        extract_metrics, "load_model", lambda *args: (tiny_gpt_neox, tiny_tokenizer, "cpu"),
+        extract_metrics, "load_model", lambda *args, **kwargs: (tiny_gpt_neox, tiny_tokenizer, "cpu"),
     )
     extract_metrics.main()
 
@@ -105,7 +105,7 @@ def test_cli_rejects_unknown_metric(tmp_path, monkeypatch):
     }))
     monkeypatch.setattr(sys, "argv", ["extract_metrics.py", "--config", str(config)])
     monkeypatch.setattr(extract_metrics, "load_prompts", lambda *args: ["Hola"])
-    monkeypatch.setattr(extract_metrics, "load_model", lambda *args: (None, None, "cpu"))
+    monkeypatch.setattr(extract_metrics, "load_model", lambda *args, **kwargs: (None, None, "cpu"))
     with pytest.raises(ValueError, match="no_existe"):
         extract_metrics.main()
 
@@ -125,7 +125,7 @@ def test_cli_writes_augmentation_metrics(tmp_path, monkeypatch, tiny_gpt_neox, t
     monkeypatch.setattr(sys, "argv", ["extract_metrics.py", "--config", str(config)])
     monkeypatch.setattr(extract_metrics, "load_prompts", lambda *args: prompts)
     monkeypatch.setattr(
-        extract_metrics, "load_model", lambda *args: (tiny_gpt_neox, tiny_tokenizer, "cpu"),
+        extract_metrics, "load_model", lambda *args, **kwargs: (tiny_gpt_neox, tiny_tokenizer, "cpu"),
     )
     extract_metrics.main()
 

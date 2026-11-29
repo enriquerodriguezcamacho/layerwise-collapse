@@ -73,7 +73,7 @@ def test_cli_end_to_end(tmp_path, monkeypatch, tiny_gpt_neox, tiny_tokenizer):
     }))
     monkeypatch.setattr(sys, "argv", ["probe.py", "--config", str(config)])
     monkeypatch.setattr(probe, "load_labeled_texts", lambda *args: (texts, labels))
-    monkeypatch.setattr(probe, "load_model", lambda *args: (tiny_gpt_neox, tiny_tokenizer, "cpu"))
+    monkeypatch.setattr(probe, "load_model", lambda *args, **kwargs: (tiny_gpt_neox, tiny_tokenizer, "cpu"))
     probe.main()
 
     df = pd.read_csv(output / "probe_per_layer.csv")
