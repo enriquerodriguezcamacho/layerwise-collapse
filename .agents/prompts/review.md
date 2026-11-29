@@ -34,6 +34,15 @@ Devuelve SOLO un JSON con este formato:
 
 - `verdict`: `"approve"` o `"request_changes"`. Pide cambios solo si hay algún comentario
   `blocker` o `major`.
+- Calibra la severidad por su efecto en los resultados del proyecto:
+  - `blocker`/`major`: errores que cambian resultados con activaciones reales (escalas entre
+    1e-6 y 1e6, modelos de la config), fórmulas equivocadas, fugas de datos, tests que no
+    comprueban lo que dicen o criterios de aceptación sin cumplir.
+  - `minor`: casos numéricos extremos fuera de ese rango (subdesbordamiento, traslaciones
+    enormes...), documentación incompleta, estilo, y diferencias con la implementación de
+    referencia que ya estén justificadas. Proponlos como `follow_up_issues` si merecen la pena.
+  - En la ronda 2 o posterior, céntrate en si se resolvió lo que pediste antes; no abras
+    frentes nuevos salvo que sean `blocker`.
 - `summary`: 2-4 frases en español con tu valoración.
 - `comments`: lista de `{file, line, severity, comment}`, con `severity` en
   `blocker | major | minor` (usa `line: 0` si no aplica).
