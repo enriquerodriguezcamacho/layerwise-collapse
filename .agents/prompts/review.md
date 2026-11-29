@@ -16,7 +16,9 @@ $diff_stat
 ```
 
 El diff completo está en `$diff_path` (también puedes usar `git diff $base...HEAD`).
-Lee los archivos que necesites para entender el contexto.
+Lee los archivos que necesites para entender el contexto. Puedes ejecutar `$test_cmd` o
+pequeños scripts de comprobación; cualquier archivo que crees o modifiques se descartará al
+terminar la revisión.
 
 ## Qué revisar
 

@@ -3,9 +3,14 @@
   "first_agent": "claude",
   "agent_timeout_min": 60,
   "test_timeout_min": 20,
-  "test_command": ["{python}", "-m", "pytest", "-q"],
+  "test_command": [
+    "{python}",
+    "-m",
+    "pytest",
+    "-q"
+  ],
   "max_fix_attempts": 2,
-  "max_review_rounds": 2,
+  "max_review_rounds": 3,
   "max_followups_per_issue": 2,
   "max_followups_per_run": 5,
   "continue_on_failure": true,
@@ -16,14 +21,36 @@
     "model": "",
     "permission_mode": "acceptEdits",
     "allowed_tools": [
-      "Read", "Edit", "Write", "Glob", "Grep", "WebSearch", "WebFetch",
-      "Bash(python *)", "Bash(python3 *)", "Bash(pytest *)", "Bash(pip install *)",
-      "Bash(ls *)", "Bash(cat *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(mkdir *)",
-      "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)", "Bash(git show*)"
+      "Read",
+      "Edit",
+      "Write",
+      "Glob",
+      "Grep",
+      "WebSearch",
+      "WebFetch",
+      "Bash(python *)",
+      "Bash(python3 *)",
+      "Bash(pytest *)",
+      "Bash(pip install *)",
+      "Bash(ls *)",
+      "Bash(cat *)",
+      "Bash(head *)",
+      "Bash(tail *)",
+      "Bash(wc *)",
+      "Bash(mkdir *)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)"
     ],
     "review_tools": [
-      "Read", "Glob", "Grep",
-      "Bash(git diff*)", "Bash(git log*)", "Bash(git show*)", "Bash(python -m pytest*)"
+      "Read",
+      "Glob",
+      "Grep",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(python -m pytest*)"
     ],
     "extra_args": []
   },
@@ -31,6 +58,7 @@
     "model": "",
     "sandbox": "workspace-write",
     "network_access": true,
-    "extra_args": []
+    "extra_args": [],
+    "review_sandbox": "workspace-write"
   }
 }
