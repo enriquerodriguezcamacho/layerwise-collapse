@@ -1,8 +1,12 @@
 # Baseline de la fase 3: preentrenamiento continuado de Pythia-70M en wikitext-103 con
-# monitorización de perplejidad y métricas por capa. Para Pythia-160M basta con cambiar
-# `extends: models/pythia-160m.yaml` y los directorios de salida.
-#   python scripts/train.py --config configs/train_baseline.yaml
+# monitorización de perplejidad y métricas por capa.
+#   sbatch scripts/slurm/train_baseline.sh configs/train_baseline.yaml
+# Por ejecución en una GPU DGX con BF16: ~6–10 GiB de VRAM y ~20–60 min.
+# Estimación sin benchmark, con datos en caché y evaluaciones en CPU.
 extends: models/pythia-70m.yaml
+
+runtime:
+  device: cuda
 
 # `data` (heredado de default.yaml): prompts fijos de validación para las métricas por capa.
 data:
@@ -20,8 +24,8 @@ training:
     num_eval_blocks: 128           # bloques fijos de validación para la perplejidad
   seq_len: 512
   max_steps: 2000                  # 2000 x 16 x 512 ≈ 16M tokens
-  batch_size: 16
-  grad_accum_steps: 1
+  batch_size: 4
+  grad_accum_steps: 4
   lr: 1.0e-4                       # menor que el pico de Pythia (1e-3): entrenamiento continuado
   min_lr_ratio: 0.1
   warmup_steps: 100
@@ -32,16 +36,11 @@ training:
   log_every: 10
   eval_every: 200
   save_every: 500
-  eval_batch_size: 16
+  eval_batch_size: 4
   # Solo métricas sin vistas aumentadas (las de invarianza se calculan aparte con
   # extract_metrics sobre los checkpoints guardados).
   metrics: [prompt_entropy, effective_rank, curvature, dataset_entropy, dataset_effective_rank]
-  early_stopping: null             # Sustituir null por un mapa como el del ejemplo.
-  # early_stopping:
-  #   layers: [5, 6]               # Índices de capa desde 1, sin embeddings.
-  #   max_perplexity: 50.0         # Límite absoluto para optar a mejor checkpoint.
-  #   patience: 3                  # Evaluaciones consecutivas sin un nuevo máximo admisible.
-  #   entropy_threshold: 0.5       # Opcional. Para si la entropía media cae por debajo.
+  early_stopping: null             # Ver train_early_stopping.yaml.
   entropy_regularization: null     # Regularizador de entropía (ver train_entropy_reg.yaml).
   checkpoint_dir: checkpoints/train_baseline/pythia-70m
 

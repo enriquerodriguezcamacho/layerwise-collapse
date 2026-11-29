@@ -162,6 +162,41 @@ def test_train_runs_without_torch_amp_grad_scaler(
     assert res.eval["step"].tolist() == [0, 2]
 
 
+def test_early_stopping_auto_tracks_initial_bottleneck(
+    tiny_gpt_neox, tiny_tokenizer, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scores = iter([(0.3, 0.8), (0.4, 0.2), (0.35, 0.1)])
+
+    def fake_layer_metrics(*args):
+        return pd.DataFrame({"layer": [0, 1, 2], "prompt_entropy": [0.0, *next(scores)]})
+
+    monkeypatch.setattr(train_mod, "layer_metrics", fake_layer_metrics)
+    blocks = _tiny_blocks(tiny_tokenizer)[:2]
+    cfg = TrainConfig(
+        max_steps=5, eval_every=1, warmup_steps=0,
+        early_stopping=train_mod.EarlyStoppingConfig("auto", max_perplexity=1e4, patience=1),
+    )
+    result = train_mod.train(tiny_gpt_neox, tiny_tokenizer, blocks, blocks, ["abc"], cfg, [])
+    assert result.eval["early_stopping_layers"].tolist() == ["1"] * 3
+    assert result.eval["bottleneck_entropy"].tolist() == pytest.approx([0.3, 0.4, 0.35])
+    assert result.eval["best_step"].tolist() == [0, 1, 1]
+    assert result.eval["stop_reason"].iloc[-1] == "patience"
+
+
+def test_nonfinite_unscaled_gradient_aborts_before_optimizer_step(tiny_gpt_neox, tiny_tokenizer):
+    blocks = _tiny_blocks(tiny_tokenizer)
+    parameter = next(tiny_gpt_neox.parameters())
+    before = parameter.detach().clone()
+    hook = parameter.register_hook(lambda grad: torch.full_like(grad, float("nan")))
+    cfg = TrainConfig(max_steps=1, warmup_steps=0)
+    try:
+        with pytest.raises(RuntimeError, match="non-finite"):
+            train_mod.train(tiny_gpt_neox, tiny_tokenizer, blocks, blocks, [], cfg, [])
+    finally:
+        hook.remove()
+    assert torch.equal(parameter, before)
+
+
 def test_scheduler_does_not_advance_on_skipped_step(
     tiny_gpt_neox, tiny_tokenizer, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -205,6 +240,42 @@ def test_baseline_config_loads() -> None:
     assert cfg["model"]["name"] == "EleutherAI/pythia-70m"
     assert tcfg.amp == "bf16" and tcfg.max_steps > tcfg.warmup_steps
     assert set(cfg["training"]["metrics"]) <= set(METRICS)
+
+
+def test_gpu_experiment_matrix() -> None:
+    baseline = load_config(ROOT / "configs/train_baseline.yaml")
+    output_dirs, checkpoint_dirs = set(), set()
+    for size, suffix in (("70m", ""), ("160m", "_160m")):
+        for variant in ("baseline", "entropy_reg", "early_stopping"):
+            config = load_config(ROOT / f"configs/train_{variant}{suffix}.yaml")
+            cfg = train_script.train_config(config)
+            assert config["model"]["name"] == f"EleutherAI/pythia-{size}"
+            assert config["model"]["dtype"] == "float32"
+            assert config["runtime"]["device"] == "cuda" and cfg.amp == "bf16"
+            assert (cfg.entropy_regularization is not None) == (variant == "entropy_reg")
+            assert (cfg.early_stopping is not None) == (variant == "early_stopping")
+            for key in ("data", "seq_len", "batch_size", "grad_accum_steps", "max_steps", "eval_every"):
+                assert config["training"][key] == baseline["training"][key]
+            assert cfg.batch_size * cfg.grad_accum_steps == 16
+            output_dirs.add(config["output"]["dir"])
+            checkpoint_dirs.add(config["training"]["checkpoint_dir"])
+    assert len(output_dirs) == len(checkpoint_dirs) == 6
+
+
+def test_eval_callback_sees_saved_checkpoint(tiny_gpt_neox, tiny_tokenizer, tmp_path):
+    blocks = _tiny_blocks(tiny_tokenizer)
+    cfg = TrainConfig(max_steps=2, warmup_steps=0, eval_every=1, save_every=1)
+
+    def on_eval(result):
+        step = int(result.eval["step"].iloc[-1])
+        if step:
+            state = torch.load(tmp_path / f"step{step}/trainer_state.pt", weights_only=True)
+            assert state["step"] == state["scheduler"]["last_epoch"] == step
+            expected_lr = cfg.lr * lr_factor(step, 0, cfg.max_steps, cfg.min_lr_ratio)
+            assert state["optimizer"]["param_groups"][0]["lr"] == pytest.approx(expected_lr)
+
+    train_mod.train(tiny_gpt_neox, tiny_tokenizer, blocks, blocks, [], cfg, [],
+                    checkpoint_dir=tmp_path, on_eval=on_eval)
 
 
 def test_smoke_training_loss_decreases_and_writes_csvs(

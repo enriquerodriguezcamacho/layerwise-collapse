@@ -1,0 +1,13 @@
+#   sbatch scripts/slurm/train_baseline.sh configs/train_baseline_160m.yaml
+# Por ejecución en una GPU DGX BF16: ~8–14 GiB de VRAM y ~30–90 min,
+# estimados con datos en caché y evaluaciones en CPU.
+extends: train_baseline.yaml
+
+model:
+  name: EleutherAI/pythia-160m
+
+training:
+  checkpoint_dir: checkpoints/train_baseline/pythia-160m
+
+output:
+  dir: results/train_baseline/pythia-160m

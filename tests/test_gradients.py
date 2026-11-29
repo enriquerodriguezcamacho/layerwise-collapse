@@ -78,3 +78,16 @@ def test_right_padding_and_gradient_cleanup(tiny_model, random_input_ids):
     assert torch.equal(mask, torch.nn.functional.pad(torch.ones_like(ids), (0, 3)))
     assert torch.all(padded_ids[:, 7:] == 0)
     assert all(param.grad is None for param in tiny_model.parameters())
+
+
+def test_left_padding_preserves_boolean_attention_mask(tiny_gpt_neox, random_input_ids):
+    ids = random_input_ids(n_tokens=7)
+    padded = torch.nn.functional.pad(ids, (2, 0))
+    mask = torch.tensor([[False, False, True, True, True, True, True, True, True]])
+    expected = qk_grad_norms(
+        tiny_gpt_neox, {"input_ids": padded, "attention_mask": mask.long()},
+    )
+    actual = qk_grad_norms(tiny_gpt_neox, {"input_ids": padded, "attention_mask": mask})
+    assert mask[0, 2:].all()
+    for layer in actual:
+        assert actual[layer] == pytest.approx(expected[layer])

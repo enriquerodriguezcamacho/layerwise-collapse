@@ -55,7 +55,7 @@ def qk_grad_norms(
         inputs = dict(batch)
         labels = inputs.pop("labels", inputs["input_ids"])
         if "attention_mask" in inputs:
-            valid = inputs["attention_mask"].bool()
+            valid = inputs["attention_mask"].to(dtype=torch.bool, copy=True)
             # El modelo desplaza las etiquetas un token al calcular la loss.
             valid[:, 1:] = valid[:, 1:] & valid[:, :-1]
             labels = labels.masked_fill(~valid, -100)
