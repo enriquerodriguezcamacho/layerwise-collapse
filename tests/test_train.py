@@ -15,6 +15,7 @@ from layercollapse.config import load_config
 from layercollapse.metrics import dataset_entropy, matrix_entropy
 from layercollapse.models import hidden_states, load_model
 from layercollapse.train import TrainConfig, layer_metrics, lr_factor, pack_texts
+from layercollapse import train as train_mod
 from scripts import train as train_script
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +70,60 @@ def test_train_config_validates() -> None:
         TrainConfig(amp="int8")
     with pytest.raises(ValueError):
         TrainConfig(max_steps=0)
+
+
+def _tiny_blocks(tok) -> torch.Tensor:
+    return pack_texts(tok, ["abcdefgh " * 8] * 4, seq_len=16)
+
+
+def test_train_runs_without_torch_amp_grad_scaler(
+    tiny_gpt_neox, tiny_tokenizer, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # PyTorch 2.2 (versión mínima declarada) no expone torch.amp.GradScaler.
+    monkeypatch.delattr(torch.amp, "GradScaler", raising=False)
+    blocks = _tiny_blocks(tiny_tokenizer)
+    cfg = TrainConfig(max_steps=2, batch_size=2, warmup_steps=0, log_every=1, eval_every=2)
+    res = train_mod.train(tiny_gpt_neox, tiny_tokenizer, blocks, blocks, [], cfg, [],
+                          device="cpu")
+    assert res.log["step"].tolist() == [1, 2]
+    assert res.eval["step"].tolist() == [0, 2]
+
+
+def test_scheduler_does_not_advance_on_skipped_step(
+    tiny_gpt_neox, tiny_tokenizer, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class SkipFirstScaler:
+        """Imita GradScaler: en el primer paso omite optimizer.step() y reduce la escala."""
+
+        def __init__(self) -> None:
+            self.scale_value, self.calls = 1.0, 0
+
+        def scale(self, loss):
+            return loss
+
+        def unscale_(self, optimizer) -> None:
+            pass
+
+        def get_scale(self) -> float:
+            return self.scale_value
+
+        def step(self, optimizer) -> None:
+            self.calls += 1
+            if self.calls > 1:
+                optimizer.step()
+
+        def update(self) -> None:
+            if self.calls == 1:
+                self.scale_value /= 2
+
+    monkeypatch.setattr(train_mod, "_grad_scaler", lambda enabled: SkipFirstScaler())
+    blocks = _tiny_blocks(tiny_tokenizer)
+    cfg = TrainConfig(max_steps=3, batch_size=2, lr=1.0, warmup_steps=4, log_every=1,
+                      eval_every=3)
+    res = train_mod.train(tiny_gpt_neox, tiny_tokenizer, blocks, blocks, [], cfg, [],
+                          device="cpu")
+    # Warmup lineal s/4: el paso omitido no consume warmup, así que lr = 0, 0, 1/4.
+    assert res.log["lr"].tolist() == pytest.approx([0.0, 0.0, 0.25])
 
 
 def test_baseline_config_loads() -> None:

@@ -127,6 +127,18 @@ def _autocast(device: torch.device, amp: str):
     return torch.autocast(device_type=device.type, dtype=dtype)
 
 
+def _grad_scaler(enabled: bool):
+    """``GradScaler`` compatible con PyTorch ≥ 2.2.
+
+    ``torch.amp.GradScaler`` solo existe desde PyTorch 2.3; en versiones anteriores se usa
+    ``torch.cuda.amp.GradScaler``. Solo se activa con fp16 en CUDA; desactivado, ``scale``,
+    ``step`` y ``update`` se reducen a la ruta normal del optimizador.
+    """
+    if hasattr(torch.amp, "GradScaler"):
+        return torch.amp.GradScaler("cuda", enabled=enabled)
+    return torch.cuda.amp.GradScaler(enabled=enabled)
+
+
 @torch.no_grad()
 def evaluate_loss(model, blocks: torch.Tensor, batch_size: int, device, amp: str = "none") -> float:
     """Pérdida media de entropía cruzada (nats/token) sobre ``blocks`` ``(B, S)``.
@@ -255,7 +267,7 @@ def train(
         optimizer, lambda s: lr_factor(s, cfg.warmup_steps, cfg.max_steps, cfg.min_lr_ratio),
     )
     use_scaler = cfg.amp == "fp16" and device.type == "cuda"
-    scaler = torch.amp.GradScaler(device.type, enabled=use_scaler)
+    scaler = _grad_scaler(use_scaler)
 
     log_rows: list[dict] = []
     eval_rows: list[dict] = []
@@ -291,9 +303,13 @@ def train(
         scaler.unscale_(optimizer)
         grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
         lr = optimizer.param_groups[0]["lr"]
+        scale_before = scaler.get_scale()
         scaler.step(optimizer)
         scaler.update()
-        scheduler.step()
+        # Si GradScaler detecta gradientes no finitos, omite optimizer.step() y reduce la
+        # escala: en ese caso no se avanza el scheduler para no gastar un paso de warmup.
+        if scaler.get_scale() >= scale_before:
+            scheduler.step()
 
         running_loss += step_loss
         running_count += 1
