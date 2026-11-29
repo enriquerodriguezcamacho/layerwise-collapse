@@ -195,3 +195,36 @@ def test_center_and_normalize_rows_matches_reference_normalize():
     # Fila igual a la media salvo redondeo -> 0, no una dirección aleatoria.
     R = torch.randn(1, 5, dtype=torch.float64).repeat(4, 1)
     assert center_and_normalize_rows(R).abs().max() == 0.0
+
+
+@pytest.mark.parametrize("alpha", [1.0, 2.0])
+@pytest.mark.parametrize("scale", [1e-15, 1e-8, 1.0, 1e6])
+def test_prompt_and_dataset_entropy_are_scale_invariant(alpha, scale):
+    # Antes, el mínimo absoluto 1e-12 en la norma de fila dejaba filas de norma < 1 y
+    # prompt_entropy(1e-15 * diag(1, 2, 3)) daba 0.5119 en vez de 0.5886.
+    Z = torch.diag(torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64))
+    expected = reference_entropy(Z, alpha=alpha)
+    assert prompt_entropy(scale * Z, alpha=alpha) == pytest.approx(expected, abs=1e-10)
+    assert dataset_entropy(scale * Z, alpha=alpha) == pytest.approx(expected, abs=1e-10)
+    torch.manual_seed(0)
+    R = torch.randn(6, 4, dtype=torch.float64) + 3.0
+    assert prompt_entropy(scale * R, alpha=alpha) == pytest.approx(
+        reference_entropy(R, alpha=alpha), abs=1e-10)
+
+
+@pytest.mark.parametrize("scale", [1e-15, 1e-8, 1.0, 1e6])
+def test_effective_rank_flat_spectrum_is_scale_invariant(scale):
+    # Espectro plano: erank = número de valores singulares, a cualquier escala.
+    I3 = torch.eye(3, dtype=torch.float64)
+    assert effective_rank(scale * I3) == pytest.approx(3.0, abs=1e-9)
+    # Centrado: +-e1, +-e2 desplazados por un vector común -> dos valores singulares iguales.
+    a = torch.tensor([[1.0, 0, 0], [-1.0, 0, 0], [0, 1.0, 0], [0, -1.0, 0]], dtype=torch.float64)
+    Z = a + torch.tensor([0, 0, 100.0], dtype=torch.float64)
+    assert effective_rank(scale * Z, center=True) == pytest.approx(2.0, abs=1e-9)
+
+
+def test_null_spectrum_conventions():
+    # Espectro nulo: erank 1 (como el colapso total); entropía 0, también con N = 0.
+    assert effective_rank(torch.zeros(3, 4)) == 1.0
+    assert effective_rank(torch.ones(4, 3), center=True) == 1.0
+    assert dataset_entropy(torch.empty(0, 3)) == 0.0

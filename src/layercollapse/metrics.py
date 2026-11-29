@@ -70,14 +70,20 @@ def center_and_normalize_rows(Z: torch.Tensor, eps: float = 1e-12) -> torch.Tens
     los residuales de los LLMs) domina el espectro de la Gram y la entropía sale ~0 aunque las
     filas difieran. Diferencia deliberada: una fila que queda nula tras centrar (norma <=
     1e-12 * max_i ||z_i||, es decir, igual a la media salvo redondeo) se deja a 0; la
-    referencia divide por cero (NaN) o normaliza el ruido de redondeo. Devuelve float64.
+    referencia divide por cero (NaN) o normaliza el ruido de redondeo. Las filas no nulas se
+    dividen por su norma real (sin mínimo absoluto), así que el resultado es invariante a
+    reescalar Z por cualquier factor positivo. Con N = 0 devuelve la matriz vacía. Devuelve
+    float64. ``eps`` se conserva por compatibilidad y no interviene.
     """
     Z = Z.double()
+    if Z.shape[0] == 0:
+        return Z.clone()
     C = Z - Z.mean(dim=0, keepdim=True)
     norms = C.norm(dim=-1, keepdim=True)
-    scale = Z.norm(dim=-1).max().clamp_min(eps)
-    null = norms <= _NULL_REL_TOL * scale
-    return torch.where(null, torch.zeros_like(C), C / norms.clamp_min(eps))
+    scale = Z.norm(dim=-1).max()
+    null = (norms <= _NULL_REL_TOL * scale) | (norms == 0)
+    safe = torch.where(null, torch.ones_like(norms), norms)
+    return torch.where(null, torch.zeros_like(C), C / safe)
 
 
 def prompt_entropy(Z: torch.Tensor, alpha: float = 1.0, normalize: bool = True) -> float:
@@ -113,12 +119,24 @@ def effective_rank(Z: torch.Tensor, center: bool = False) -> float:
     intrínseca TwoNN). Diferencia deliberada: por defecto se calcula sobre Z *sin* centrar ni
     normalizar filas, para que detecte el colapso hacia una dirección común (que el centrado
     de ``prompt_entropy`` elimina por construcción). ``center=True`` resta la media de filas.
+
+    Los valores singulares se dividen por su suma real (sin mínimo absoluto), así que el
+    resultado es invariante a escala. Convención: un espectro nulo (Z = 0, o filas iguales con
+    ``center=True``, salvo redondeo: sum_i sigma_i <= 1e-12 * max_i ||z_i||) da 1, el mismo
+    valor que el colapso a una dirección.
     """
     Z = Z.double()
+    if Z.numel() == 0:
+        return 1.0
+    scale = Z.norm(dim=-1).max()
     if center:
         Z = Z - Z.mean(dim=0, keepdim=True)
     s = torch.linalg.svdvals(Z)
-    p = s / s.sum().clamp_min(1e-12)
+    total = s.sum()
+    # Nulo salvo redondeo, relativo a la escala de los datos (como center_and_normalize_rows).
+    if total <= 0 or total <= _NULL_REL_TOL * scale:
+        return 1.0
+    p = s / total
     p = p[p > 0]
     return torch.exp(-(p * p.log()).sum()).item()
 
@@ -317,8 +335,13 @@ def lidar(views: torch.Tensor, delta: float = 1e-4, tol: float = 1e-10) -> float
     Comparación con ``compute_LDA_matrix``/``compute_lidar`` de la referencia: mismo
     delta = 1e-4 y mismo divisor P K en Sigma_w; allí Sigma_b se divide por P (no P-1), lo que
     solo reescala Sigma_lidar y no cambia LiDAR (los p_k están normalizados). La referencia
-    devuelve la entropía matricial S_1 = log(LiDAR) (vía ``repitl``) en vez de su exponencial;
-    es una transformación monótona.
+    devuelve una entropía matricial de Rényi S_alpha de Sigma_lidar (vía
+    ``repitl.matrixAlphaEntropy``) con alpha configurable (1 por defecto) en vez de su
+    exponencial, y por defecto la divide por min(log P, log D) (normalización ``maxEntropy``).
+    Con alpha = 1, referencia = log(LiDAR) / min(log P, log D): una transformación monótona con
+    P y D fijos, pero los valores absolutos no son comparables y, entre configuraciones con
+    distinto P o D, el divisor cambia. Aquí solo se implementa alpha = 1 sin normalizar (la
+    definición de Thilak et al.).
     """
     V = _check_views(views, "lidar")
     P, K, D = V.shape
@@ -367,9 +390,19 @@ def dime(views: torch.Tensor, alpha: float = 1.0, num_permutations: int = 10, se
 
     Comparación con ``compute_dime`` de la referencia (que delega en ``repitl.doe`` con
     ``n_iters=10``, presumiblemente el número de permutaciones; no verificado porque
-    ``repitl`` es externo): allí se usan Gram lineales de las vistas ya centradas y
-    normalizadas; tras ``center_views`` las filas tienen norma 1 y la Gram lineal coincide con
-    el kernel coseno de aquí.
+    ``repitl`` es externo). Coincide en que, con P <= D y vistas pasadas por ``center_views``
+    (filas de norma 1), la Gram lineal de la referencia es el kernel coseno de aquí. Diferencias
+    deliberadas, observables en los valores:
+
+    1. La referencia exige exactamente dos vistas (``assert NUM_AUG == 2``); aquí se admiten
+       K >= 2 y se promedia sobre los K(K-1)/2 pares (con K = 2 es el mismo par).
+    2. Con P > D la referencia usa la Gram de *características* H^T H (D, D) en lugar de la de
+       prompts H H^T (P, P). Comparten espectro no nulo, pero el producto de Hadamard (entropía
+       conjunta) y la permutación de filas no se trasladan de una a otra: en la Gram D x D la
+       permutación reordena características, no desempareja prompts. Aquí siempre se usa la
+       Gram (P, P) y se permutan prompts, que es la definición de la ec. 8.
+    3. La referencia divide por defecto por min(log P, log D) (``maxEntropy``); aquí se
+       devuelve la diferencia de entropías sin normalizar (en nats).
     """
     if num_permutations < 1:
         raise ValueError("num_permutations debe ser >= 1")
