@@ -47,6 +47,61 @@ SUPPORTED_METRICS = tuple(PROMPT_METRICS) + tuple(DATASET_METRICS)
 AMP_DTYPES = {"none": None, "bf16": torch.bfloat16, "fp16": torch.float16}
 
 
+@dataclass(frozen=True)
+class EarlyStoppingConfig:
+    """Capas (índices desde 1), límite de perplejidad y criterio de parada."""
+
+    layers: tuple[int, ...]
+    max_perplexity: float
+    patience: int = 3
+    entropy_threshold: float | None = None
+
+    def __post_init__(self) -> None:
+        layers = tuple(self.layers)
+        if not layers or any(type(layer) is not int or layer < 1 for layer in layers):
+            raise ValueError("early_stopping.layers debe contener índices de capa positivos")
+        if len(set(layers)) != len(layers):
+            raise ValueError("early_stopping.layers no admite capas repetidas")
+        object.__setattr__(self, "layers", layers)
+        if type(self.patience) is not int or self.patience < 1:
+            raise ValueError("early_stopping.patience debe ser un entero positivo")
+        if not math.isfinite(self.max_perplexity) or self.max_perplexity < 1:
+            raise ValueError("early_stopping.max_perplexity debe ser finita y >= 1")
+        if self.entropy_threshold is not None and (
+            not math.isfinite(self.entropy_threshold) or self.entropy_threshold < 0
+        ):
+            raise ValueError("early_stopping.entropy_threshold debe ser finita y >= 0")
+
+
+@dataclass
+class EarlyStopping:
+    """Maximiza la entropía media entre las evaluaciones que cumplen el límite."""
+
+    config: EarlyStoppingConfig
+    best_entropy: float = -math.inf
+    best_step: int | None = None
+    evaluations_without_improvement: int = 0
+
+    def update(self, step: int, entropy: float, perplexity: float) -> tuple[bool, bool, str | None]:
+        """Devuelve si cumple el límite, si mejora y el motivo de parada (si procede)."""
+        eligible = math.isfinite(perplexity) and perplexity <= self.config.max_perplexity
+        finite_entropy = math.isfinite(entropy)
+        improved = eligible and finite_entropy and entropy > self.best_entropy
+        if improved:
+            self.best_entropy = entropy
+            self.best_step = step
+            self.evaluations_without_improvement = 0
+        else:
+            self.evaluations_without_improvement += 1
+
+        threshold = self.config.entropy_threshold
+        if finite_entropy and threshold is not None and entropy < threshold:
+            return eligible, improved, "entropy_threshold"
+        if self.evaluations_without_improvement >= self.config.patience:
+            return eligible, improved, "patience"
+        return eligible, improved, None
+
+
 @dataclass
 class TrainConfig:
     """Hiperparámetros del bucle de entrenamiento (sección ``training`` de la config YAML)."""
@@ -66,6 +121,7 @@ class TrainConfig:
     save_every: int = 0               # 0 = solo el checkpoint final
     eval_batch_size: int = 8
     seed: int = 0
+    early_stopping: EarlyStoppingConfig | None = None
 
     def __post_init__(self) -> None:
         if self.amp not in AMP_DTYPES:
@@ -243,14 +299,22 @@ def train(
     device=None, checkpoint_dir: Path | None = None,
     on_eval: Callable[[TrainResult], None] | None = None,
 ) -> TrainResult:
-    """Entrena ``model`` durante ``cfg.max_steps`` pasos de optimización.
+    """Entrena ``model`` hasta ``cfg.max_steps`` pasos de optimización.
 
     Cada paso acumula ``grad_accum_steps`` micro-lotes de ``batch_size`` bloques. Se evalúa
     (perplejidad + métricas por capa) en el paso 0, cada ``eval_every`` pasos y al final;
     tras cada evaluación se llama a ``on_eval`` con los historiales acumulados (para que el
     script vaya escribiendo los CSV). Los checkpoints se guardan cada ``save_every`` pasos y
-    al final si ``checkpoint_dir`` no es ``None``.
+    al completar el presupuesto si ``checkpoint_dir`` no es ``None``. Con parada
+    temprana se guarda también cada nuevo mejor checkpoint admisible.
     """
+    stopping = EarlyStopping(cfg.early_stopping) if cfg.early_stopping is not None else None
+    if stopping is not None:
+        if not prompts:
+            raise ValueError("early_stopping requiere prompts para medir la entropía")
+        if "prompt_entropy" not in metric_names:
+            metric_names = [*metric_names, "prompt_entropy"]
+
     device = torch.device(device) if device is not None else next(model.parameters()).device
     torch.manual_seed(cfg.seed)
     generator = torch.Generator().manual_seed(cfg.seed)
@@ -275,20 +339,47 @@ def train(
 
     def result() -> TrainResult:
         layers = pd.concat(layer_frames, ignore_index=True) if layer_frames else pd.DataFrame()
-        return TrainResult(pd.DataFrame(log_rows), pd.DataFrame(eval_rows), layers)
+        log = pd.DataFrame(log_rows, columns=["step", "lr", "loss", "grad_norm"])
+        return TrainResult(log, pd.DataFrame(eval_rows), layers)
 
-    def run_eval(step: int) -> None:
+    def run_eval(step: int) -> bool:
         loss = evaluate_loss(model, eval_blocks, cfg.eval_batch_size, device, cfg.amp)
-        eval_rows.append({"step": step, "eval_loss": loss, "perplexity": math.exp(loss)})
+        try:
+            perplexity = math.exp(loss)
+        except OverflowError:
+            perplexity = math.inf
+        row = {"step": step, "eval_loss": loss, "perplexity": perplexity}
+        stop_reason = None
         if metric_names:
             frame = layer_metrics(model, tok, prompts, metric_names, alpha, max_length,
                                   cfg.eval_batch_size, device)
             frame.insert(0, "step", step)
             layer_frames.append(frame)
-        if on_eval is not None:
-            on_eval(result())
+        if stopping is not None:
+            selected = stopping.config.layers
+            if max(selected) > frame["layer"].max():
+                raise ValueError("early_stopping.layers contiene índices fuera del modelo")
+            entropies = frame.set_index("layer").loc[list(selected), "prompt_entropy"]
+            entropy = float(entropies.mean(skipna=False))
+            eligible, improved, stop_reason = stopping.update(step, entropy, perplexity)
+            row.update(
+                bottleneck_entropy=entropy,
+                perplexity_ok=eligible,
+                best_step=stopping.best_step,
+                evaluations_without_improvement=stopping.evaluations_without_improvement,
+                stop_reason=stop_reason,
+            )
+            if improved and checkpoint_dir is not None:
+                save_checkpoint(model, tok, optimizer, scheduler, step, checkpoint_dir)
+        eval_rows.append(row)
+        return stop_reason is not None
 
-    run_eval(0)
+    should_stop = run_eval(0)
+    if on_eval is not None:
+        on_eval(result())
+    if should_stop:
+        model.eval()
+        return result()
     batches = _batches(len(train_blocks), cfg.batch_size, generator)
     running_loss, running_count = 0.0, 0
     for step in range(1, cfg.max_steps + 1):
@@ -313,16 +404,20 @@ def train(
 
         running_loss += step_loss
         running_count += 1
-        if step % cfg.log_every == 0 or step == cfg.max_steps:
+        should_eval = step % cfg.eval_every == 0 or step == cfg.max_steps
+        should_stop = should_eval and run_eval(step)
+        if step % cfg.log_every == 0 or step == cfg.max_steps or should_stop:
             log_rows.append({"step": step, "lr": lr, "loss": running_loss / running_count,
                              "grad_norm": float(grad_norm)})
             running_loss, running_count = 0.0, 0
-        if step % cfg.eval_every == 0 or step == cfg.max_steps:
-            run_eval(step)
+        if should_eval and on_eval is not None:
+            on_eval(result())
         if checkpoint_dir is not None and (
             (cfg.save_every and step % cfg.save_every == 0) or step == cfg.max_steps
-        ):
+        ) and (stopping is None or stopping.best_step != step):
             save_checkpoint(model, tok, optimizer, scheduler, step, checkpoint_dir)
+        if should_stop:
+            break
 
     model.eval()
     return result()

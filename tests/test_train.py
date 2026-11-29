@@ -76,6 +76,79 @@ def _tiny_blocks(tok) -> torch.Tensor:
     return pack_texts(tok, ["abcdefgh " * 8] * 4, seq_len=16)
 
 
+def test_early_stopping_patience_and_perplexity() -> None:
+    config = train_mod.EarlyStoppingConfig(layers=(1, 2), max_perplexity=20.0, patience=2)
+    stopping = train_mod.EarlyStopping(config)
+    sequence = [(1.0, 20.0), (2.0, 21.0), (1.5, 19.0), (1.5, 19.0), (1.4, 19.0)]
+    assert [stopping.update(step, *pair) for step, pair in enumerate(sequence)] == [
+        (True, True, None),
+        (False, False, None),
+        (True, True, None),
+        (True, False, None),
+        (True, False, "patience"),
+    ]
+    assert stopping.best_step == 2
+    assert stopping.best_entropy == 1.5
+    assert stopping.evaluations_without_improvement == 2
+
+
+def test_early_stopping_threshold_is_strict() -> None:
+    config = train_mod.EarlyStoppingConfig(
+        layers=(1,), max_perplexity=20.0, entropy_threshold=0.5,
+    )
+    stopping = train_mod.EarlyStopping(config)
+    assert stopping.update(0, 0.5, 19.0) == (True, True, None)
+    assert stopping.update(1, 0.4, 21.0) == (False, False, "entropy_threshold")
+    assert stopping.best_step == 0
+
+
+def test_train_stops_and_records_best_checkpoint(
+    tiny_gpt_neox, tiny_tokenizer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = train_script.train_config(yaml.safe_load("""
+training:
+  max_steps: 5
+  batch_size: 2
+  eval_every: 1
+  log_every: 5
+  early_stopping:
+    layers: [1, 2]
+    max_perplexity: 200.0
+    patience: 3
+    entropy_threshold: 0.5
+"""))
+    scores = iter([(0.6, 1.0), (1.0, 1.4), (0.2, 0.4)])
+
+    def fake_layer_metrics(model, tok, prompts, names, *args) -> pd.DataFrame:
+        assert names == ["prompt_entropy"]
+        low, high = next(scores)
+        return pd.DataFrame({"layer": [0, 1, 2], "depth": [0, 0.5, 1],
+                             "prompt_entropy": [10.0, low, high]})
+
+    monkeypatch.setattr(train_mod, "layer_metrics", fake_layer_metrics)
+    blocks = _tiny_blocks(tiny_tokenizer)[:2]
+    checkpoints = tmp_path / "checkpoints"
+    out = tmp_path / "results"
+    train_mod.train(
+        tiny_gpt_neox, tiny_tokenizer, blocks, blocks, ["abc"], cfg, [],
+        device="cpu", checkpoint_dir=checkpoints,
+        on_eval=lambda result: train_script.write_csvs(result, out),
+    )
+
+    evaluations = pd.read_csv(out / "eval.csv")
+    assert evaluations["step"].tolist() == [0, 1, 2]
+    assert evaluations["bottleneck_entropy"].tolist() == pytest.approx([0.8, 1.2, 0.3])
+    assert evaluations["perplexity_ok"].tolist() == [True, True, True]
+    assert evaluations["best_step"].tolist() == [0, 1, 1]
+    assert evaluations["evaluations_without_improvement"].tolist() == [0, 0, 1]
+    assert evaluations["stop_reason"].dropna().tolist() == ["entropy_threshold"]
+    assert pd.read_csv(out / "train_log.csv")["step"].tolist() == [2]
+    assert pd.read_csv(out / "layer_metrics.csv")["step"].tolist() == [0] * 3 + [1] * 3 + [2] * 3
+    assert sorted(path.name for path in checkpoints.iterdir()) == ["step0", "step1"]
+    best_checkpoint = checkpoints / f"step{evaluations['best_step'].iloc[-1]}"
+    assert (best_checkpoint / "trainer_state.pt").is_file()
+
+
 def test_train_runs_without_torch_amp_grad_scaler(
     tiny_gpt_neox, tiny_tokenizer, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -6,7 +6,9 @@ tokens los textos de entrenamiento y validación (``training.data``) y entrena c
 la sección ``data`` (los mismos que usa ``extract_metrics``). Escribe en ``output.dir``:
 
 - ``train_log.csv``: step, lr, loss, grad_norm
-- ``eval.csv``: step, eval_loss, perplexity
+- ``eval.csv``: step, eval_loss, perplexity y, si se activa la parada temprana,
+  entropía media del cuello de botella, cumplimiento del límite de perplejidad,
+  mejor paso, contador de paciencia y motivo de parada
 - ``layer_metrics.csv``: step, layer, depth, métricas...
 
 y los checkpoints en ``training.checkpoint_dir/step<N>/``.
@@ -27,7 +29,7 @@ import torch
 from layercollapse.config import load_config
 from layercollapse.data import load_prompts
 from layercollapse.models import load_model
-from layercollapse.train import TrainConfig, TrainResult, pack_texts, train
+from layercollapse.train import EarlyStoppingConfig, TrainConfig, TrainResult, pack_texts, train
 
 CSV_NAMES = {"log": "train_log.csv", "eval": "eval.csv", "layers": "layer_metrics.csv"}
 
@@ -38,6 +40,8 @@ def train_config(cfg: dict[str, Any]) -> TrainConfig:
     known = {f.name for f in fields(TrainConfig)}
     kwargs = {k: v for k, v in t.items() if k in known}
     kwargs.setdefault("seed", cfg.get("runtime", {}).get("seed", 0))
+    if t.get("early_stopping") is not None:
+        kwargs["early_stopping"] = EarlyStoppingConfig(**t["early_stopping"])
     return TrainConfig(**kwargs)
 
 
