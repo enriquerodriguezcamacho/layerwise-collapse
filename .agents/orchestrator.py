@@ -738,20 +738,29 @@ def cmd_run(args, cfg, gh: GitHub, git: Git) -> int:
     ag = Agents(cfg, args)
     args.followups_left = cfg["max_followups_per_run"]
     done = failures = stuck = 0
+    completed: set[int] = set()
     last_agent = gh.last_implementer()
     while args.max_issues is None or done < args.max_issues:
         if (AGENTS_DIR / "STOP").exists():
             log("encontrado .agents/STOP: paro.")
             return 2 if stuck else 0
-        issue = pick_next(gh.list_issues("open"), args.issue)
+        # El listado de GitHub tarda unos segundos en reflejar un issue recién cerrado por
+        # "Closes #n": se excluyen los ya terminados en esta ejecución y se comprueba el
+        # estado real antes de empezar.
+        open_issues = [i for i in gh.list_issues("open") if i["number"] not in completed]
+        issue = pick_next(open_issues, args.issue)
         if not issue:
             log("no hay issues listos en la cola." + (f" {stuck} issue(s) necesitan revisión humana."
                                                       if stuck else ""))
             return 2 if stuck else 0
+        if not args.dry_run and gh.api("GET", gh.r(f"issues/{issue['number']}")).get("state") != "open":
+            completed.add(issue["number"])
+            continue
         agent = choose_agent(issue, last_agent, cfg["first_agent"])
         last_agent = agent
         try:
             process_issue(issue, agent, cfg, gh, git, ag, args)
+            completed.add(issue["number"])
             failures = 0
         except (StopRun, RuntimeError) as e:
             reason = e.args[0] if e.args else None
