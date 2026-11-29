@@ -9,7 +9,7 @@ import pytest
 import torch
 import yaml
 
-from layercollapse.metrics import dataset_effective_rank, dataset_entropy, infonce
+from layercollapse.metrics import center_views, dataset_effective_rank, dataset_entropy, infonce
 from layercollapse.models import hidden_states
 from scripts import extract_metrics
 
@@ -137,13 +137,14 @@ def test_cli_writes_augmentation_metrics(tmp_path, monkeypatch, tiny_gpt_neox, t
     assert "infonce" not in pd.read_csv(output / "metrics_per_prompt.csv")
 
     # Con aug_prob = 0 las vistas son el prompt original sin perturbar, así que InfoNCE debe
-    # coincidir con la calculada sobre K copias de las medias extraídas sin augmentations.
+    # coincidir con la calculada sobre K copias (centradas y normalizadas) de las medias
+    # extraídas sin augmentations.
     reps = torch.stack([
         torch.stack([Z.mean(dim=0) for Z in hidden_states(tiny_gpt_neox, tiny_tokenizer, text)])
         for text in prompts
     ], dim=1)                                                   # (L+1, P, D)
     views = reps[:, :, None, :].expand(-1, -1, 3, -1)
-    expected = [infonce(V, temperature=0.5) for V in views]
+    expected = [infonce(center_views(V), temperature=0.5) for V in views]
     assert per_layer["infonce"].tolist() == pytest.approx(expected, abs=1e-4)
     assert (per_layer["lidar"] >= 1.0 - 1e-9).all()
 
@@ -158,3 +159,19 @@ def test_view_means_shape_and_perturbation(tiny_gpt_neox, tiny_tokenizer):
     with pytest.raises(ValueError, match="num_views"):
         extract_metrics.view_means(tiny_gpt_neox, tiny_tokenizer, ["Hola"],
                                    {**cfg, "metrics": {"num_views": 1}})
+
+
+def test_augmentation_metrics_ignore_common_shift_per_view():
+    """Sumar un vector común a todos los prompts de una vista no cambia nada tras centrar."""
+    torch.manual_seed(0)
+    # Vistas = prompt + ruido pequeño, para que haya invarianza que medir.
+    views = (torch.randn(2, 6, 1, 8) + 0.1 * torch.randn(2, 6, 3, 8)).double()  # (L+1, P, K, D)
+    shift = 50.0 * torch.randn(2, 1, 3, 8).double()               # distinto por capa y vista
+    cfg = {"metrics": {"alpha": 1.0, "temperature": 0.1}, "runtime": {"seed": 0}}
+    names = ["infonce", "lidar", "dime"]
+    base = extract_metrics.augmentation_metrics_per_layer(views, names, cfg)
+    shifted = extract_metrics.augmentation_metrics_per_layer(views + shift, names, cfg)
+    pd.testing.assert_frame_equal(base, shifted, atol=1e-6, rtol=1e-6)
+    # Sin centrar, la componente común domina los cosenos e InfoNCE se acerca a log P.
+    raw = [infonce(V + s) for V, s in zip(views, shift)]
+    assert min(raw) > base["infonce"].max()

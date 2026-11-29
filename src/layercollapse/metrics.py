@@ -116,6 +116,24 @@ def _check_views(views: torch.Tensor, name: str, min_views: int = 2) -> torch.Te
     return views.double()
 
 
+def center_views(views: torch.Tensor, eps: float = 1e-12) -> torch.Tensor:
+    """Preprocesado previo a las métricas de invarianza (Skean et al., 2025, *Layer by layer*,
+    sec. 3.3.3; implementación de referencia ``experiments/utils/metrics/metric_calling.py``
+    del repositorio OFSkean/information_flow).
+
+    ``views`` tiene forma (P, K, D). Para cada vista a, se centran las medias de los P prompts
+    sobre el lote y después se normaliza cada fila en L2:
+
+        z~^a_i = z^a_i - (1/P) sum_j z^a_j,     z^a_i <- z~^a_i / ||z~^a_i||
+
+    Así una componente común a todos los prompts de una vista (z^a_i + c_a) no altera el
+    resultado. Devuelve un tensor float64 de la misma forma.
+    """
+    V = _check_views(views, "center_views")
+    V = V - V.mean(dim=0, keepdim=True)
+    return F.normalize(V, dim=-1, eps=eps)
+
+
 def _renyi_entropy(lam: torch.Tensor, alpha: float) -> float:
     """Entropía de Rényi de orden alpha (log natural) de una distribución ``lam`` que suma 1."""
     lam = lam[lam > 0]
@@ -194,8 +212,10 @@ def lidar(views: torch.Tensor, delta: float = 1e-4, tol: float = 1e-10) -> float
 
     con lambda_k los autovalores de Sigma_lidar (rango efectivo, Roy & Vetterli, 2007).
     Thilak et al. suman además un epsilon a cada p_k (ec. 4); aquí, en su lugar, se descartan
-    los autovalores <= tol * lambda_max (umbral relativo al espectro, así LiDAR no depende de
-    la escala de la señal). Si la dispersión entre clases es nula (todas las medias de clase
+    los autovalores <= tol * lambda_max (umbral relativo al espectro, así el filtrado de
+    autovalores no depende de la escala). LiDAR en conjunto sí puede variar al reescalar las
+    vistas, porque Sigma_w escala con el cuadrado del factor mientras delta I queda fijo; solo
+    es invariante a escala cuando Sigma_w = 0 (vistas idénticas). Si la dispersión entre clases es nula (todas las medias de clase
     iguales salvo redondeo, |mu_i - mu| <= 1e-12 max|z|) se devuelve 1, la misma convención
     que ``effective_rank``.
     Vale 1 si las medias de clase varían en una sola dirección y crece con el número de

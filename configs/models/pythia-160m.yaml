@@ -1,0 +1,6 @@
+extends: ../default.yaml
+model:
+  name: EleutherAI/pythia-160m
+  family: pythia
+output:
+  dir: results/pythia-160m

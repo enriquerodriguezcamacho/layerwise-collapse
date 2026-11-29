@@ -1,0 +1,20 @@
+# Probing lineal por capa (issue #10). Hereda modelo y runtime de default.yaml.
+extends: default.yaml
+
+probe_data:
+  dataset: glue                    # alternativa: ag_news (subset: null, text_field: text)
+  subset: sst2
+  split: train                     # se baraja con runtime.seed y se parte en train/val/test propio
+  num_examples: 2000
+  text_field: sentence
+  label_field: label
+  max_length: 128
+
+probe:
+  test_fraction: 0.2
+  val_fraction: 0.2                # fracción del total para elegir la regularización L2
+  l2_grid: [0.0001, 0.001, 0.01, 0.1, 1.0]
+  max_iter: 200
+
+output:
+  dir: results/probe

@@ -230,7 +230,9 @@ class GitHub:
                         {"title": title, "body": body, "labels": labels})["number"]
 
     def close_issue(self, n: int) -> None:
-        self.api("PATCH", self.r(f"issues/{n}"), {"state": "closed", "state_reason": "completed"})
+        # 422 = ya lo ha cerrado GitHub al mergear el PR con "Closes #n".
+        self.api("PATCH", self.r(f"issues/{n}"), {"state": "closed", "state_reason": "completed"},
+                 ok_codes=(422,))
 
     def find_pr(self, branch: str) -> int | None:
         owner = self.repo.split("/")[0]
@@ -290,6 +292,53 @@ class Git:
                  check=False)
             self("clean", "-fdq", "--", *PROTECTED)
         return touched
+
+    def remote_branch_exists(self, branch: str) -> bool:
+        return bool(self("ls-remote", "--heads", "origin", branch, check=False))
+
+    def resume_branch(self, branch: str) -> list[str]:
+        """Retoma una rama ya subida y la pone al día con la base.
+
+        Si el merge con la base da conflictos, deja el merge a medias (con los marcadores
+        de conflicto en los archivos) y devuelve la lista de archivos en conflicto para que
+        el agente los resuelva; el commit posterior del orquestador cierra el merge.
+        """
+        self("checkout", self.base)
+        self("pull", "--ff-only", "origin", self.base)
+        self("fetch", "origin", f"{branch}:refs/remotes/origin/{branch}")
+        self("checkout", "-B", branch, f"origin/{branch}")
+        r = run(["git", "merge", "--no-edit", f"origin/{self.base}"], check=False)
+        if r.returncode == 0:
+            return []
+        conflicts = self("diff", "--name-only", "--diff-filter=U").splitlines()
+        if not conflicts:
+            self("merge", "--abort", check=False)
+            raise StopRun(f"No se pudo actualizar `{branch}` con `{self.base}`:\n\n```\n"
+                          f"{(r.stdout + r.stderr)[-2000:]}\n```")
+        if any(c.startswith(PROTECTED) for c in conflicts):
+            self("merge", "--abort", check=False)
+            raise StopRun(f"Conflicto en rutas protegidas al actualizar `{branch}`: {conflicts}")
+        return conflicts
+
+    def conflict_markers(self) -> list[str]:
+        """Archivos que aún contienen marcadores de conflicto."""
+        unmerged = self("diff", "--name-only", "--diff-filter=U").splitlines()
+        grep = run(["git", "grep", "-l", "-E", "^(<<<<<<< |>>>>>>> )"], check=False).stdout.split()
+        marker = re.compile(r"^(<<<<<<< |>>>>>>> )", re.M)
+        out = []
+        for f in sorted(set(unmerged) | set(grep)):
+            p = ROOT / f
+            if p.is_file() and marker.search(p.read_text(errors="replace")):
+                out.append(f)
+        return out
+
+    def discard_changes(self) -> list[str]:
+        """Descarta cambios no commiteados (no toca archivos ignorados como .agents/runs)."""
+        changed = [line for line in self("status", "--porcelain").splitlines() if line]
+        if changed:
+            self("reset", "-q", "--hard")
+            self("clean", "-fdq")
+        return changed
 
     def has_changes(self) -> bool:
         return bool(self("status", "--porcelain"))
@@ -405,7 +454,9 @@ class Agents:
         else:
             c = self.cfg["codex"]
             out = rundir / "review.json"
-            cmd = ["codex", "exec", "--cd", str(ROOT), "--sandbox", "read-only",
+            # workspace-write para que el revisor pueda ejecutar los tests; lo que escriba se
+            # descarta después de la revisión.
+            cmd = ["codex", "exec", "--cd", str(ROOT), "--sandbox", c.get("review_sandbox", "read-only"),
                    "--output-schema", str(schema), "-o", str(out)]
             cmd += ["-m", c["model"]] if c.get("model") else []
             cmd += [prompt]
@@ -500,8 +551,17 @@ def process_issue(issue: dict, agent: str, cfg: dict, gh: GitHub, git: Git, ag: 
         if a != agent:
             gh.remove_label(n, f"agent:{a}")
     gh.add_labels(n, [f"agent:{agent}", LABEL_WIP])
-    gh.comment(n, f"Turno de **{agent}** (implementa) y **{reviewer}** (revisa). Rama `{branch}`.")
-    git.start_branch(branch)
+    prev_review = load_last_review(rundir)
+    resumed = git.remote_branch_exists(branch)
+    conflicts: list[str] = []
+    if resumed:
+        conflicts = git.resume_branch(branch)
+        if conflicts:
+            log(f"conflictos al actualizar con {git.base}: {conflicts}; los resolverá {agent}")
+        gh.comment(n, f"Retomando el trabajo de **{agent}** en `{branch}` (revisa **{reviewer}**).")
+    else:
+        gh.comment(n, f"Turno de **{agent}** (implementa) y **{reviewer}** (revisa). Rama `{branch}`.")
+        git.start_branch(branch)
 
     done = gh.list_issues("closed", LABEL_QUEUE)
     done_list = "\n".join(f"- #{i['number']} {i['title']}" for i in sorted(done, key=lambda i: i["number"])) or "- (ninguno)"
@@ -513,7 +573,19 @@ def process_issue(issue: dict, agent: str, cfg: dict, gh: GitHub, git: Git, ag: 
                    "pero verifica solo con un smoke test en CPU con un modelo tiny."
                    if LABEL_GPU in labels_of(issue) else ""))
 
-    summary = ag.work(agent, render("implement.md", **ctx), rundir / "1-implement")
+    conflict_note = CONFLICT_NOTE.format(base=git.base, files="\n".join(f"- `{c}`" for c in conflicts)) \
+        if conflicts else ""
+    if resumed and prev_review and prev_review.get("verdict") == "request_changes":
+        # Retoma un PR atascado: primero atiende la última revisión pendiente.
+        pr0 = gh.find_pr(branch) or "?"
+        summary = ag.work(agent, conflict_note + render("fix_review.md", **ctx, pr=pr0,
+                                        review=json.dumps(prev_review, ensure_ascii=False, indent=2)),
+                          rundir / f"5-resume-{int(time.time())}")
+    elif resumed:
+        summary = ag.work(agent, conflict_note + render("implement.md", **ctx) + RESUME_NOTE.format(base=git.base),
+                          rundir / f"5-resume-{int(time.time())}")
+    else:
+        summary = ag.work(agent, render("implement.md", **ctx), rundir / "1-implement")
     _guard(git, n, gh)
     ok, test_log = run_tests(cfg, args)
     for k in range(cfg["max_fix_attempts"]):
@@ -524,7 +596,10 @@ def process_issue(issue: dict, agent: str, cfg: dict, gh: GitHub, git: Git, ag: 
         _guard(git, n, gh)
         ok, test_log = run_tests(cfg, args)
 
-    if not git.has_changes() and not args.dry_run:
+    leftover = git.conflict_markers()
+    if leftover:
+        raise StopRun(f"Quedan marcadores de conflicto sin resolver en: {leftover}")
+    if not git.has_changes() and not resumed and not args.dry_run:
         raise StopRun(f"{agent} no produjo cambios para #{n}.\n\nResumen del agente:\n{summary[:3000]}")
     trailer = f"\n\nImplementado-por: {agent}\nRevisado-por: {reviewer}\nCloses #{n}"
     git.commit_all(f"{title} (#{n}){trailer}")
@@ -553,6 +628,10 @@ def process_issue(issue: dict, agent: str, cfg: dict, gh: GitHub, git: Git, ag: 
                                         diff_path=f".agents/runs/issue-{n}/3-review-{rnd}/diff.patch",
                                         diff_stat=git("diff", "--stat", f"{git.base}...HEAD")),
                        rundir / f"3-review-{rnd}")
+        (rundir / f"3-review-{rnd}" / "verdict.json").write_text(json.dumps(rv, ensure_ascii=False, indent=2))
+        discarded = git.discard_changes()   # el revisor no debe dejar cambios
+        if discarded:
+            log(f"descartados cambios del revisor: {discarded[:5]}")
         gh.comment(pr, format_review(reviewer, rnd, rv))
         if rv["verdict"] == "approve" or not blocking(rv):
             break
@@ -574,12 +653,62 @@ def process_issue(issue: dict, agent: str, cfg: dict, gh: GitHub, git: Git, ag: 
         raise StopRun(None)
 
     gh.merge_pr(pr, f"{title} (#{n})")
-    gh.close_issue(n)
-    gh.remove_label(n, LABEL_WIP)
-    gh.delete_branch(branch)
+    log(f"#{n} mergeado")
+    # A partir de aquí el trabajo ya está en main: un fallo de limpieza no es un atasco.
     git.back_to_base(branch)
-    log(f"#{n} mergeado y cerrado")
+    finish_steps = [
+        ("cerrar issue", lambda: gh.close_issue(n)),     # GitHub suele cerrarlo solo por "Closes #n"
+        ("quitar etiqueta", lambda: gh.remove_label(n, LABEL_WIP)),
+        ("borrar rama", lambda: gh.delete_branch(branch)),
+        ("issues de seguimiento", lambda: create_followups(gh, rv, n, pr, reviewer, cfg, args)),
+    ]
+    for name, step in finish_steps:
+        try:
+            step()
+        except Exception as e:  # noqa: BLE001
+            log(f"aviso: no se pudo {name} en #{n}: {str(e)[:200]}")
+    log(f"#{n} cerrado")
 
+
+CONFLICT_NOTE = """## ANTES DE NADA: conflictos de merge
+
+Al actualizar esta rama con `{base}` han salido conflictos en:
+{files}
+
+Resuélvelos editando esos archivos (quita los marcadores `<<<<<<<`, `=======`, `>>>>>>>`),
+conservando a la vez lo que ya hay en `{base}` y el trabajo de esta rama. No ejecutes
+`git merge --abort`, `git commit` ni `git checkout`: el orquestador cierra el merge.
+Después ejecuta los tests.
+
+---
+
+"""
+
+
+RESUME_NOTE = """
+
+## Trabajo previo
+
+Esta rama ya contiene trabajo de un turno anterior sobre este issue (puede que haya un PR
+abierto con revisiones). Revisa `git log` y `git diff {base}...HEAD`, continúa desde ahí y
+no empieces de cero.
+"""
+
+
+def load_last_review(rundir: Path) -> dict | None:
+    """Última revisión guardada en disco para un issue (si la hay)."""
+    dirs = sorted(rundir.glob("3-review-*"), key=lambda p: int(p.name.rsplit("-", 1)[-1]))
+    for d in reversed(dirs):
+        for name in ("verdict.json", "review.json"):
+            f = d / name
+            if f.exists():
+                data = extract_json(f.read_text())
+                if isinstance(data, dict) and "verdict" in data:
+                    return data
+    return None
+
+
+def create_followups(gh: GitHub, rv: dict, n: int, pr: int, reviewer: str, cfg: dict, args) -> None:
     created = []
     k = min(cfg["max_followups_per_issue"], args.followups_left)
     for fu in rv.get("follow_up_issues", [])[:k]:

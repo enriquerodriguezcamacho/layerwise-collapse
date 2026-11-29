@@ -1,0 +1,6 @@
+extends: ../default.yaml
+model:
+  name: state-spaces/mamba-370m-hf
+  family: mamba
+output:
+  dir: results/mamba-370m

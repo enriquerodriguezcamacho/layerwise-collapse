@@ -8,15 +8,17 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import torch
-import yaml
 from tqdm import tqdm
 
 from layercollapse.augment import augment_batch
+from layercollapse.config import load_config
 from layercollapse.data import load_prompts
 from layercollapse.metrics import (
+    center_views,
     curvature,
     dataset_effective_rank,
     dataset_entropy,
@@ -91,11 +93,16 @@ def view_means(model, tok, prompts: list[str], cfg, device=None) -> torch.Tensor
 
 
 def augmentation_metrics_per_layer(views: torch.Tensor, names: list[str], cfg) -> pd.DataFrame:
-    """Calcula las métricas de invarianza por capa a partir de ``views`` (L+1, P, K, D)."""
-    rows = [
-        {"layer": layer, **{name: AUGMENTATION_METRICS[name](V, cfg) for name in names}}
-        for layer, V in enumerate(views)
-    ]
+    """Calcula las métricas de invarianza por capa a partir de ``views`` (L+1, P, K, D).
+
+    Como en la implementación de referencia de Skean et al. (2025), en cada capa las medias de
+    cada vista se centran sobre los prompts y se normalizan en L2 (``center_views``) antes de
+    calcular las métricas.
+    """
+    rows = []
+    for layer, V in enumerate(views):
+        V = center_views(V)
+        rows.append({"layer": layer, **{name: AUGMENTATION_METRICS[name](V, cfg) for name in names}})
     return pd.DataFrame(rows).set_index("layer")
 
 
@@ -103,7 +110,12 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/default.yaml")
     args = ap.parse_args()
-    cfg = yaml.safe_load(open(args.config))
+    summary, _ = extract_metrics(load_config(args.config))
+    print(summary)
+
+
+def extract_metrics(cfg: dict[str, Any]) -> tuple[pd.DataFrame, dict[str, str | int]]:
+    """Guarda las métricas y devuelve el resumen por capa con los metadatos del modelo."""
     torch.manual_seed(cfg["runtime"]["seed"])
     batch_size = cfg["runtime"].get("batch_size", 1)
     if not isinstance(batch_size, int) or batch_size < 1:
@@ -152,7 +164,12 @@ def main() -> None:
     if cfg["output"].get("save_representations", False):
         # Forma (L+1, número de prompts, D), con el mismo orden de prompts que el CSV.
         torch.save(torch.stack(prompt_means, dim=1), out / "prompt_representations.pt")
-    print(summary)
+    metadata = {
+        "model": m["name"],
+        "family": m.get("family") or model.config.model_type,
+        "params": sum(parameter.numel() for parameter in model.parameters()),
+    }
+    return summary, metadata
 
 
 if __name__ == "__main__":

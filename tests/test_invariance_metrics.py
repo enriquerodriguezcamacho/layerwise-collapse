@@ -7,7 +7,7 @@ import math
 import pytest
 import torch
 
-from layercollapse.metrics import dime, infonce, lidar
+from layercollapse.metrics import center_views, dime, infonce, lidar
 
 
 def _identical_orthogonal_views(P: int = 6, K: int = 2, D: int = 16) -> torch.Tensor:
@@ -140,3 +140,16 @@ def test_invariance_metrics_reject_bad_shapes(fn):
         fn(torch.randn(4, 8))
     with pytest.raises(ValueError):
         fn(torch.randn(4, 1, 8))
+
+
+def test_center_views_removes_common_component_and_normalizes():
+    torch.manual_seed(0)
+    V = torch.randn(5, 2, 4, dtype=torch.float64)
+    c = torch.randn(1, 2, 4, dtype=torch.float64) * 100.0                     # vector común por vista
+    out = center_views(V + c)
+    torch.testing.assert_close(out, center_views(V))
+    assert out.dtype == torch.float64
+    torch.testing.assert_close(out.norm(dim=-1), torch.ones(5, 2, dtype=torch.float64))
+    # Antes de normalizar, las filas de cada vista suman cero: la dirección media es nula.
+    ref = (V - V.mean(dim=0, keepdim=True)).double()
+    torch.testing.assert_close(out * ref.norm(dim=-1, keepdim=True), ref)

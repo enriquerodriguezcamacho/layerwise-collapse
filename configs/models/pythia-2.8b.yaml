@@ -1,0 +1,10 @@
+extends: ../default.yaml
+model:
+  name: EleutherAI/pythia-2.8b
+  family: pythia
+  dtype: bfloat16
+runtime:
+  device: cuda
+  batch_size: 2
+output:
+  dir: results/pythia-2.8b
