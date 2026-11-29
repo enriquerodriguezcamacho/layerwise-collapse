@@ -11,7 +11,7 @@ data:
 
 training:
   data:                            # textos para el LM (por defecto, el dataset de `data`)
-    dataset: wikitext
+    dataset: Salesforce/wikitext
     subset: wikitext-103-raw-v1
     train_split: train
     eval_split: validation

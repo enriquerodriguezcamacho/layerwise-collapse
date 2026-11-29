@@ -2,7 +2,7 @@
 extends: default.yaml
 
 probe_data:
-  dataset: glue                    # alternativa: ag_news (subset: null, text_field: text)
+  dataset: nyu-mll/glue            # alternativa: fancyzhx/ag_news (subset: null, text_field: text)
   subset: sst2
   split: train                     # se baraja con runtime.seed y se parte en train/val/test propio
   num_examples: 2000
