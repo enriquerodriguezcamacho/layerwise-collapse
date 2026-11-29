@@ -1,9 +1,5 @@
 #!/bin/bash
-# Desde la raíz del repositorio, ajustando cuenta y partición para la DGX:
-#   mkdir -p logs
-#   job=$(sbatch --parsable scripts/slurm/sweep.sh)
-#   sbatch --dependency="afterok:${job%%;*}" --output='logs/sweep-collect-%j.out' \
-#     --wrap=".venv/bin/python scripts/sweep.py --collect results/sweep/${job%%;*}/0.csv results/sweep/${job%%;*}/1.csv results/sweep/${job%%;*}/2.csv"
+# Lanzamiento y recogida de resultados en docs/dgx.md.
 #SBATCH --job-name=layercollapse-sweep
 #SBATCH --array=0-2
 #SBATCH --gres=gpu:1
@@ -15,6 +11,9 @@
 set -euo pipefail
 source .venv/bin/activate
 export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
+# Las métricas espectrales se calculan en CPU.
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-${SLURM_CPUS_PER_TASK:-1}}"
+export MKL_NUM_THREADS="${MKL_NUM_THREADS:-$OMP_NUM_THREADS}"
 
 configs=(
     configs/models/pythia-1.4b.yaml
