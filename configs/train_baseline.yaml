@@ -36,6 +36,12 @@ training:
   # Solo métricas sin vistas aumentadas (las de invarianza se calculan aparte con
   # extract_metrics sobre los checkpoints guardados).
   metrics: [prompt_entropy, effective_rank, curvature, dataset_entropy, dataset_effective_rank]
+  early_stopping: null             # Sustituir null por un mapa como el del ejemplo.
+  # early_stopping:
+  #   layers: [5, 6]               # Índices de capa desde 1, sin embeddings.
+  #   max_perplexity: 50.0         # Límite absoluto para optar a mejor checkpoint.
+  #   patience: 3                  # Evaluaciones consecutivas sin un nuevo máximo admisible.
+  #   entropy_threshold: 0.5       # Opcional. Para si la entropía media cae por debajo.
   checkpoint_dir: checkpoints/train_baseline/pythia-70m
 
 output:
