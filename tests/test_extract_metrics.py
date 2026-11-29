@@ -9,7 +9,13 @@ import pytest
 import torch
 import yaml
 
-from layercollapse.metrics import center_views, dataset_effective_rank, dataset_entropy, infonce
+from layercollapse.metrics import (
+    center_views,
+    dataset_effective_rank,
+    dataset_entropy,
+    effective_rank,
+    infonce,
+)
 from layercollapse.models import hidden_states
 from scripts import extract_metrics
 
@@ -175,3 +181,11 @@ def test_augmentation_metrics_ignore_common_shift_per_view():
     # Sin centrar, la componente común domina los cosenos e InfoNCE se acerca a log P.
     raw = [infonce(V + s) for V, s in zip(views, shift)]
     assert min(raw) > base["infonce"].max()
+
+
+def test_centered_effective_rank_is_registered():
+    torch.manual_seed(0)
+    Z = torch.randn(10, 6) + 50.0
+    value = extract_metrics.METRICS["effective_rank_centered"](Z, {})
+    assert value == pytest.approx(effective_rank(Z, center=True))
+    assert value > extract_metrics.METRICS["effective_rank"](Z, {})

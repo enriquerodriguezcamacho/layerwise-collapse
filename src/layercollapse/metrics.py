@@ -50,6 +50,16 @@ def effective_rank(Z: torch.Tensor, center: bool = False) -> float:
     """Rango efectivo (Roy & Vetterli, 2007): exp(entropía de Shannon de los
     valores singulares normalizados). Vale 1 si hay colapso total y min(N, D) si el
     espectro es plano.
+
+        erank(Z) = exp(-sum_i p_i log p_i),   p_i = sigma_i(Z) / sum_j sigma_j(Z)
+
+    Con ``center=True`` se aplica a Z - 1 z̄^T, con z̄ = (1/N) sum_t z_t: el rango de las
+    desviaciones respecto a la media de los tokens. Corresponde al colapso de rango de Dong et
+    al. (2021), *Attention is not all you need: pure attention loses rank doubly exponentially
+    with depth*: el residuo res(X) = X - 1 x^T tiende a 0 cuando todos los tokens convergen al
+    mismo vector, y en norma de Frobenius el x óptimo es z̄. Sin centrar, una componente común
+    grande (p. ej. el bias de una LayerNorm) reduce el rango aunque los tokens sigan siendo
+    diversos.
     """
     Z = Z.double()
     if center:

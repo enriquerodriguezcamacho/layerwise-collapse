@@ -78,3 +78,16 @@ def test_dataset_entropy_two_unequal_orthogonal_means():
     reps = torch.tensor([[math.sqrt(3.0), 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=torch.float64)
     expected = -(0.75 * math.log(0.75) + 0.25 * math.log(0.25)) / math.log(2)
     assert abs(dataset_entropy(reps) - expected) < 1e-9
+
+
+def test_centered_effective_rank_ignores_a_common_offset():
+    # Desviaciones: columnas 2-4 de una Hadamard 4x4 (ortogonales, media 0, norma 2) y una
+    # componente común c = 1000 en otra dimensión, como el bias de una LayerNorm.
+    H = torch.tensor([[1, 1, 1, 1], [1, -1, 1, -1], [1, 1, -1, -1], [1, -1, -1, 1]],
+                     dtype=torch.float64)
+    Z = torch.cat([H[:, 1:], 1000.0 * torch.ones(4, 1, dtype=torch.float64)], dim=1)
+    assert abs(effective_rank(Z, center=True) - 3.0) < 1e-9
+    # Sin centrar, sigma = (2000, 2, 2, 2): la componente común domina el espectro.
+    p = torch.tensor([2000.0, 2.0, 2.0, 2.0], dtype=torch.float64) / 2006.0
+    assert abs(effective_rank(Z) - math.exp(-(p * p.log()).sum().item())) < 1e-9
+    assert effective_rank(Z) < 1.05

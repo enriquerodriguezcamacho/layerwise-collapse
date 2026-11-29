@@ -37,6 +37,7 @@ class CollapseProfile:
 
     peak_layer: int
     onset_layer: int | None
+    max_drop_layer: int | None
     concentration: float
     kind: str
 
@@ -140,16 +141,27 @@ def drop_concentration(
     y_l = q^l (l = 0..k), el desvanecimiento gradual canónico, da entonces c = 1/k, mientras
     que en escala lineal concentra la caída en el primer bloque: c = (1 - q) / (1 - q^k).
     """
-    y, _ = _curve(values, layers)
+    y, idx = _curve(values, layers)
+    return _largest_drop(y, idx, log)[0]
+
+
+def _largest_drop(y: np.ndarray, idx: np.ndarray, log: bool) -> tuple[float, int | None]:
+    """Concentración c y capa de la mayor caída tras el máximo (``None`` si no baja).
+
+        l_max = argmax_{l > l*} (y_{l-1} - y_l)      (en empate, la capa menos profunda)
+    """
     if log:
         if np.any(y <= 0):
             raise ValueError("la escala logarítmica requiere valores positivos")
         y = np.log(y)
-    tail = y[int(np.argmax(y)):]
+    peak = int(np.argmax(y))
+    tail = y[peak:]
     total = tail[0] - tail.min()
     if total <= 0:
-        return 0.0
-    return float(np.max(tail[:-1] - tail[1:]) / total)
+        return 0.0, None
+    steps = tail[:-1] - tail[1:]
+    largest = int(np.argmax(steps))
+    return float(steps[largest] / total), int(idx[peak + 1 + largest])
 
 
 def collapse_profile(
@@ -159,7 +171,7 @@ def collapse_profile(
     abrupt_threshold: float = 0.5,
     log: bool = False,
 ) -> CollapseProfile:
-    """Pico, inicio de la caída, concentración y tipo de caída de una curva por capa.
+    """Pico, inicio de la caída, mayor caída, concentración y tipo de caída de una curva.
 
     Combina ``collapse_onset`` (umbral ``drop`` relativo al pico) y ``drop_concentration``
     (escala logarítmica si ``log``):
@@ -171,11 +183,15 @@ def collapse_profile(
     Con ``abrupt_threshold = 0.5`` una caída es abrupta si al menos la mitad de la caída
     total ocurre en un solo bloque; una rampa lineal de k >= 3 capas es gradual. La
     concentración se devuelve aunque ``kind`` sea ``"none"``.
+
+    ``max_drop_layer`` = argmax_{l > l*} (y_{l-1} - y_l) (en la escala elegida) es la capa
+    donde ocurre la caída que decide la concentración. Puede no coincidir con ``onset_layer``:
+    una curva puede empezar a bajar poco a poco y desplomarse más tarde.
     """
     y, idx = _curve(values, layers)
     _check_fraction("abrupt_threshold", abrupt_threshold, include_one=True)
     onset = collapse_onset(y, idx, drop)
-    concentration = drop_concentration(y, idx, log)
+    concentration, max_drop_layer = _largest_drop(y, idx, log)
     if onset is None:
         kind = "none"
     else:
@@ -183,6 +199,7 @@ def collapse_profile(
     return CollapseProfile(
         peak_layer=int(idx[np.argmax(y)]),
         onset_layer=onset,
+        max_drop_layer=max_drop_layer,
         concentration=concentration,
         kind=kind,
     )

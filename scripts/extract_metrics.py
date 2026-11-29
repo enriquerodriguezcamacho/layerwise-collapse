@@ -33,6 +33,7 @@ from layercollapse.models import batched_hidden_states, hidden_states, load_mode
 METRICS = {
     "prompt_entropy": lambda Z, cfg: matrix_entropy(Z, alpha=cfg["metrics"]["alpha"]),
     "effective_rank": lambda Z, cfg: effective_rank(Z),
+    "effective_rank_centered": lambda Z, cfg: effective_rank(Z, center=True),
     "curvature": lambda Z, cfg: curvature(Z),
 }
 

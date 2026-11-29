@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from layercollapse.diagnosis import (
@@ -31,11 +30,12 @@ if __package__:
 else:
     from make_figures import read_model_csvs
 
+PROFILE_FIELDS = ["peak_layer", "onset_layer", "onset_depth", "max_drop_layer", "concentration",
+                  "kind"]
 COLUMNS = [
     "model", "num_layers",
     "compression_layer", "compression_depth",
-    "rank_peak_layer", "rank_onset_layer", "rank_onset_depth", "rank_concentration", "rank_kind",
-    "grad_peak_layer", "grad_onset_layer", "grad_onset_depth", "grad_concentration", "grad_kind",
+    *(f"{signal}_{field}" for signal in ("rank", "grad_q", "grad_k") for field in PROFILE_FIELDS),
     "best_probe_layer", "best_probe_depth", "best_probe_accuracy", "final_probe_accuracy",
     "probe_gap",
 ]
@@ -62,6 +62,7 @@ def _profile_columns(prefix: str, profile: CollapseProfile, num_layers: int) -> 
         f"{prefix}_peak_layer": profile.peak_layer,
         f"{prefix}_onset_layer": onset,
         f"{prefix}_onset_depth": None if onset is None else onset / num_layers,
+        f"{prefix}_max_drop_layer": profile.max_drop_layer,
         f"{prefix}_concentration": profile.concentration,
         f"{prefix}_kind": profile.kind,
     }
@@ -73,7 +74,7 @@ def diagnose_model(
     grads: pd.DataFrame | None = None,
     probe: pd.DataFrame | None = None,
     entropy_column: str = "prompt_entropy",
-    rank_column: str = "effective_rank",
+    rank_column: str = "effective_rank_centered",
     rank_drop: float = 0.1,
     grad_drop: float = 0.5,
     abrupt_threshold: float = 0.5,
@@ -81,10 +82,13 @@ def diagnose_model(
     """Fila de la tabla de diagnóstico de un modelo.
 
     ``metrics`` y ``probe`` tienen una fila por capa 0..L y ``grads`` por capa 1..L. Cada
-    fuente es opcional; sus columnas quedan vacías si falta. El rango se analiza en escala
-    lineal y los gradientes en escala logarítmica sobre la norma conjunta
+    fuente es opcional; sus columnas quedan vacías si falta.
 
-        g_l = ||[dL/dW_Q; dL/dW_K]||_F = sqrt(q_l^2 + k_l^2).
+    - Rango: por defecto el rango efectivo centrado (colapso de rango de Dong et al., 2021),
+      en escala lineal.
+    - Gradientes: ||dL/dW_Q||_F y ||dL/dW_K||_F por separado, en escala logarítmica. No se
+      combinan en sqrt(q^2 + k^2) porque pueden ir en sentidos opuestos (en Pythia-70M Q baja
+      con la profundidad y K sube un orden de magnitud) y la suma ocultaría la caída de Q.
 
     La profundidad normalizada es ``layer / L``.
     """
@@ -108,11 +112,11 @@ def diagnose_model(
         profile = collapse_profile(metrics[rank_column], metrics["layer"], drop=rank_drop,
                                    abrupt_threshold=abrupt_threshold)
         row.update(_profile_columns("rank", profile, num_layers))
-    if _has(grads, "q") and _has(grads, "k"):
-        norm = np.hypot(grads["q"].to_numpy(float), grads["k"].to_numpy(float))
-        profile = collapse_profile(norm, grads["layer"], drop=grad_drop,
-                                   abrupt_threshold=abrupt_threshold, log=True)
-        row.update(_profile_columns("grad", profile, num_layers))
+    for projection in ("q", "k"):
+        if _has(grads, projection):
+            profile = collapse_profile(grads[projection], grads["layer"], drop=grad_drop,
+                                       abrupt_threshold=abrupt_threshold, log=True)
+            row.update(_profile_columns(f"grad_{projection}", profile, num_layers))
     if _has(probe, "accuracy"):
         accuracy = probe.set_index("layer")["accuracy"]
         best = best_probe_layer(accuracy.to_numpy(), accuracy.index)
@@ -176,7 +180,8 @@ def main() -> None:
         help="probe_per_layer.csv de un modelo. Se puede repetir.",
     )
     parser.add_argument("--entropy-column", default="prompt_entropy")
-    parser.add_argument("--rank-column", default="effective_rank")
+    parser.add_argument("--rank-column", default="effective_rank_centered",
+                        help="Columna de rango (effective_rank para la versión sin centrar)")
     parser.add_argument("--rank-drop", type=float, default=0.1,
                         help="Caída relativa al pico que marca el inicio del colapso de rango")
     parser.add_argument("--grad-drop", type=float, default=0.5,
@@ -191,9 +196,14 @@ def main() -> None:
     frames = [pd.read_csv(args.sweep)] if args.sweep else []
     if args.metrics:
         frames.append(read_model_csvs(args.metrics))
+    metrics = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+    missing = [c for c in (args.entropy_column, args.rank_column) if frames and c not in metrics]
+    if missing:
+        parser.error(f"Los CSV de métricas no tienen las columnas {missing}. Recalcúlalos con "
+                     "extract_metrics o elige otras con --entropy-column / --rank-column.")
     empty = pd.DataFrame()
     table = diagnosis_table(
-        pd.concat(frames, ignore_index=True) if frames else empty,
+        metrics,
         read_model_csvs(args.grads) if args.grads else empty,
         read_model_csvs(args.probe) if args.probe else empty,
         entropy_column=args.entropy_column, rank_column=args.rank_column,

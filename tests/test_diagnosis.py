@@ -21,11 +21,22 @@ RAMP = [10, 10, 8, 6, 4, 2, 2]       # caída de 2 en cada uno de los bloques 1-
 def test_step_is_abrupt_and_ramp_is_gradual():
     step = collapse_profile(STEP)
     assert (step.peak_layer, step.onset_layer, step.kind) == (0, 4, "abrupt")
+    assert step.max_drop_layer == 4
     assert step.concentration == pytest.approx(1.0)
 
     ramp = collapse_profile(RAMP)
     assert (ramp.peak_layer, ramp.onset_layer, ramp.kind) == (0, 2, "gradual")
+    assert ramp.max_drop_layer == 2      # cuatro caídas iguales: la menos profunda
     assert ramp.concentration == pytest.approx(0.25)
+
+
+def test_max_drop_layer_can_differ_from_onset():
+    # Rango sin centrar de Pythia-70M (redondeado): empieza a bajar en la capa 3, pero el
+    # desplome (y lo que hace la caída "abrupta") está en la 6, tras la LayerNorm final.
+    profile = collapse_profile([70.8, 76.6, 79.4, 62.6, 60.4, 70.8, 16.8])
+    assert (profile.peak_layer, profile.onset_layer, profile.max_drop_layer) == (2, 3, 6)
+    assert profile.concentration == pytest.approx((70.8 - 16.8) / (79.4 - 16.8))
+    assert profile.kind == "abrupt"
 
 
 @pytest.mark.parametrize("k", [1, 2, 3, 4, 6, 10])
@@ -71,7 +82,7 @@ def test_onset_is_searched_after_the_peak():
 @pytest.mark.parametrize("y", [[5.0] * 6, [1.0, 2.0, 3.0, 4.0], [3.0]])
 def test_flat_or_rising_curves_have_no_collapse(y):
     profile = collapse_profile(y)
-    assert profile.onset_layer is None
+    assert profile.onset_layer is None and profile.max_drop_layer is None
     assert profile.concentration == 0.0
     assert profile.kind == "none"
 
@@ -107,7 +118,7 @@ def test_layer_labels_are_preserved():
     # Los gradientes empiezan en la capa 1 (no hay embeddings).
     layers = np.arange(1, 8)
     profile = collapse_profile(STEP, layers)
-    assert (profile.peak_layer, profile.onset_layer) == (1, 5)
+    assert (profile.peak_layer, profile.onset_layer, profile.max_drop_layer) == (1, 5, 5)
     assert compression_layer([0.5, 0.2, 0.4], [3, 4, 5]) == 4
     assert best_probe_layer([0.5, 0.9, 0.7], [2, 3, 4]) == 3
 

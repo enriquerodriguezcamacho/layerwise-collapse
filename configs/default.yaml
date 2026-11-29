@@ -13,8 +13,8 @@ data:
 
 metrics:
   alpha: 1.0                       # orden de la entropía de Rényi matricial (1.0 = Shannon)
-  compute: [prompt_entropy, effective_rank, curvature, dataset_entropy, dataset_effective_rank,
-            infonce, lidar, dime]
+  compute: [prompt_entropy, effective_rank, effective_rank_centered, curvature, dataset_entropy,
+            dataset_effective_rank, infonce, lidar, dime]
   # Métricas de invarianza (infonce, lidar, dime): vistas aumentadas de cada prompt
   num_views: 2                     # vistas por prompt (>= 2)
   aug_method: replace              # delete | swap | replace (ver layercollapse.augment)
