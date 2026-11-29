@@ -206,11 +206,14 @@ def lidar(views: torch.Tensor, delta: float = 1e-4, tol: float = 1e-10) -> float
     forma (P, K, D), mu_i = (1/K) sum_j z_ij y mu = (1/P) sum_i mu_i:
 
         Sigma_b = 1/(P-1)     sum_i (mu_i - mu)(mu_i - mu)^T                         (ec. 1)
-        Sigma_w = 1/(P(K-1))  sum_i sum_j (z_ij - mu_i)(z_ij - mu_i)^T + delta I_D   (ec. 2)
+        Sigma_w = 1/(P K)     sum_i sum_j (z_ij - mu_i)(z_ij - mu_i)^T + delta I_D   (ec. 2)
         Sigma_lidar = Sigma_w^{-1/2} Sigma_b Sigma_w^{-1/2}                          (ec. 3)
         LiDAR = exp( -sum_k p_k log p_k ),   p_k = lambda_k / sum_l lambda_l         (ec. 4)
 
     con lambda_k los autovalores de Sigma_lidar (rango efectivo, Roy & Vetterli, 2007).
+    Los divisores siguen literalmente las ecs. 1-2 de Thilak et al.: P-1 entre clases y P K
+    (media sobre todas las vistas, no el estimador insesgado P(K-1)) dentro de cada clase; con
+    delta > 0 y dispersión interna anisótropa el divisor cambia el espectro discriminante.
     Thilak et al. suman además un epsilon a cada p_k (ec. 4); aquí, en su lugar, se descartan
     los autovalores <= tol * lambda_max (umbral relativo al espectro, así el filtrado de
     autovalores no depende de la escala). LiDAR en conjunto sí puede variar al reescalar las
@@ -227,7 +230,7 @@ def lidar(views: torch.Tensor, delta: float = 1e-4, tol: float = 1e-10) -> float
     Cb = mu_c - mu_c.mean(dim=0, keepdim=True)
     S_b = Cb.T @ Cb / (P - 1)
     Cw = (V - mu_c[:, None, :]).reshape(P * K, D)
-    S_w = Cw.T @ Cw / (P * (K - 1)) + delta * torch.eye(D, dtype=V.dtype)
+    S_w = Cw.T @ Cw / (P * K) + delta * torch.eye(D, dtype=V.dtype)
     w, U = torch.linalg.eigh(S_w)
     W = U @ torch.diag(w.clamp_min(delta).rsqrt()) @ U.T   # Sigma_w^{-1/2}
     # Dispersión entre clases nula (todas las medias iguales salvo redondeo): LiDAR = 1.

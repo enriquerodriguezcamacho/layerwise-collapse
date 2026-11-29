@@ -98,6 +98,12 @@ def augmentation_metrics_per_layer(views: torch.Tensor, names: list[str], cfg) -
     Como en la implementación de referencia de Skean et al. (2025), en cada capa las medias de
     cada vista se centran sobre los prompts y se normalizan en L2 (``center_views``) antes de
     calcular las métricas.
+
+    Decisión explícita: el centrado es global sobre los P prompts de la capa, no por lote de
+    inferencia como en el código de referencia (que centra cada lote antes de concatenar).
+    Así las métricas no dependen de ``runtime.batch_size`` (aquí cada vista se pasa sola por
+    el modelo) y la media restada es un estimador menos ruidoso. Con P grande la diferencia
+    con el centrado por lote es pequeña, pero los valores absolutos no son idénticos.
     """
     rows = []
     for layer, V in enumerate(views):

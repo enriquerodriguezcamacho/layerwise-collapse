@@ -59,7 +59,7 @@ def test_lidar_single_discriminant_direction_is_rank_one():
 
 
 def test_lidar_orthogonal_classes_isotropic_within():
-    # Vistas mu_i ± s e_j para todo j (K = 2D): Sigma_w = 2 s^2/(K-1) I es isotrópica exacta,
+    # Vistas mu_i ± s e_j para todo j (K = 2D): Sigma_w = 2 s^2/K I es isotrópica exacta,
     # así que LiDAR = rango efectivo de Sigma_b. Con P medias ortogonales de igual norma,
     # Sigma_b centrada tiene P-1 autovalores iguales y uno nulo -> LiDAR = P-1.
     P, D, s = 5, 5, 0.2
@@ -76,6 +76,23 @@ def test_lidar_invariant_to_invertible_linear_map():
     V = torch.randn(P, 1, D, dtype=torch.float64) + 0.5 * torch.randn(P, K, D, dtype=torch.float64)
     A = torch.randn(D, D, dtype=torch.float64) + 3 * torch.eye(D, dtype=torch.float64)
     assert lidar(V @ A, delta=1e-12) == pytest.approx(lidar(V, delta=1e-12), rel=1e-6)
+
+
+def test_lidar_anisotropic_within_uses_pk_divisor():
+    # 4 clases con medias (±1, 0), (0, ±1) y K = 2 vistas mu_i ± d_i, con d_i = (1, 0) en las
+    # dos primeras clases y d_i = 0 en las otras dos. Sigma_b = (2/3) I. La suma de
+    # dispersiones internas es diag(4, 0); con divisor P K = 8 (ec. 2 de Thilak et al.):
+    # Sigma_w = diag(1/2, 0) + delta I. Con delta = 1/2: Sigma_w = diag(1, 1/2), autovalores
+    # de Sigma_lidar proporcionales a (1, 2) -> p = (1/3, 2/3).
+    # (Con el divisor P(K-1) = 4 saldría Sigma_w = diag(3/2, 1/2) -> p = (1/4, 3/4).)
+    mu = torch.tensor([[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]], dtype=torch.float64)
+    d = torch.tensor([[1.0, 0.0], [1.0, 0.0], [0.0, 0.0], [0.0, 0.0]], dtype=torch.float64)
+    V = torch.stack([mu + d, mu - d], dim=1)                            # (4, 2, 2)
+    p = torch.tensor([1 / 3, 2 / 3], dtype=torch.float64)
+    expected = math.exp(-(p * p.log()).sum().item())
+    wrong = math.exp(-(0.25 * math.log(0.25) + 0.75 * math.log(0.75)))
+    assert lidar(V, delta=0.5) == pytest.approx(expected, abs=1e-10)
+    assert abs(expected - wrong) > 1e-2
 
 
 @pytest.mark.parametrize("scale", [1.0, 1e-8, 1e8])
