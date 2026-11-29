@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
+from layercollapse.config import load_config, merge_configs
 from scripts import extract_metrics, sweep
 
 
@@ -57,3 +58,24 @@ def test_sweep_tiny_models(
     monkeypatch.setattr(sys, "argv", ["sweep.py", "--collect", *csv_paths])
     sweep.main()
     pd.testing.assert_frame_equal(pd.read_csv("results/sweep/metrics_all.csv"), combined)
+
+
+def test_dgx_llama_config_runs_with_tiny_cpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = Path(__file__).resolve().parents[1] / "configs/models/llama-3-8b.yaml"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(extract_metrics, "load_prompts", lambda *args: ["Hola", "Capa a capa"])
+    cfg = merge_configs(load_config(config_path), {
+        "model": {"name": "tiny:llama"},
+        "runtime": {"device": "cpu"},
+    })
+
+    summary, metadata = extract_metrics.extract_metrics(cfg)
+
+    assert metadata["model"] == "tiny:llama"
+    assert metadata["family"] == "llama"
+    assert summary["depth"].tolist() == [0, 0.5, 1]
+    assert summary[cfg["metrics"]["compute"]].notna().all().all()
+    for filename, row_count in (("metrics_per_prompt.csv", 6), ("metrics_per_layer.csv", 3)):
+        assert len(pd.read_csv(Path(cfg["output"]["dir"]) / filename)) == row_count

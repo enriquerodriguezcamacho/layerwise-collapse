@@ -9,6 +9,28 @@ import pytest
 from layercollapse.config import load_config, merge_configs
 
 
+@pytest.mark.parametrize(
+    ("stem", "name", "family", "batch_size"),
+    [
+        ("pythia-1.4b", "EleutherAI/pythia-1.4b", "pythia", 4),
+        ("pythia-2.8b", "EleutherAI/pythia-2.8b", "pythia", 2),
+        ("llama-3-8b", "meta-llama/Meta-Llama-3-8B", "llama", 1),
+    ],
+)
+def test_load_dgx_config(stem: str, name: str, family: str, batch_size: int) -> None:
+    configs = Path(__file__).resolve().parents[1] / "configs"
+    cfg = load_config(configs / "models" / f"{stem}.yaml")
+    defaults = load_config(configs / "default.yaml")
+
+    assert cfg["model"] == {
+        "name": name, "family": family, "revision": "main", "dtype": "bfloat16",
+    }
+    assert cfg["runtime"] == {"device": "cuda", "batch_size": batch_size, "seed": 0}
+    assert cfg["output"] == {"dir": f"results/{stem}", "save_representations": False}
+    assert cfg["data"] == defaults["data"]
+    assert cfg["metrics"] == defaults["metrics"]
+
+
 def test_merge_replaces_lists_and_preserves_unmodified_keys() -> None:
     base = {"model": {"name": "base", "dtype": "float32"}, "metrics": ["rank", "entropy"]}
     overrides = {"model": {"name": "child"}, "metrics": ["curvature"]}
