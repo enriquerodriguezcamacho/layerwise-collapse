@@ -48,7 +48,8 @@ def test_training_dynamics_with_simulated_revisions(
     seeds = {"step1000": 1, "step10": 2}
     loaded = []
 
-    def fake_load_model(name, revision, dtype, device):
+    def fake_load_model(name, revision, dtype, device, *, final_layer):
+        assert final_layer == "post_norm"
         loaded.append(revision)
         return build_tiny_model("gpt_neox", seed=seeds[revision]), tiny_tokenizer, "cpu"
 
@@ -57,7 +58,8 @@ def test_training_dynamics_with_simulated_revisions(
     output = tmp_path / "results"
     config = tmp_path / "config.yaml"
     config.write_text(yaml.safe_dump({
-        "model": {"name": "tiny", "revision": "main", "dtype": "float32", "family": "pythia"},
+        "model": {"name": "tiny", "revision": "main", "dtype": "float32", "family": "pythia",
+                  "final_layer": "post_norm"},
         "data": {"dataset": "local", "split": "test", "num_prompts": 2, "max_length": 16},
         "metrics": {"compute": ["prompt_entropy", "dataset_entropy"], "alpha": 1.0},
         "runtime": {"seed": 0, "device": "cpu", "batch_size": 2},

@@ -53,6 +53,12 @@ python scripts/extract_metrics.py --config configs/default.yaml
 pytest
 ```
 
+Por defecto, la capa L se mide en el residual antes de la norma final
+(`model.final_layer: pre_norm`). Los CSV generados con versiones anteriores miden
+la capa L después de la norma. Regenera los CSV para comparar resultados con el
+nuevo valor por defecto o configura `model.final_layer: post_norm` para reproducir
+la convención anterior.
+
 ## Desarrollo con agentes
 
 El código lo desarrollan Claude Code y Codex por turnos sobre los issues del repo

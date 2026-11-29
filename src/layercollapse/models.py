@@ -20,19 +20,25 @@ def resolve_device(device: str = "auto") -> torch.device:
     return torch.device(device)
 
 
-def load_model(name: str, revision: str = "main", dtype: str = "float32", device: str = "auto"):
+def load_model(
+    name: str, revision: str = "main", dtype: str = "float32", device: str = "auto",
+    *, final_layer: str = "pre_norm",
+):
     """Carga desde Hugging Face o construye en memoria un modelo ``tiny:<arquitectura>``."""
+    if final_layer not in ("pre_norm", "post_norm"):
+        raise ValueError("model.final_layer debe ser pre_norm o post_norm")
     dev = resolve_device(device)
     if name.startswith("tiny:"):
         model, tok = _build_tiny_model(name.removeprefix("tiny:"))
-        return model.to(device=dev, dtype=getattr(torch, dtype)).eval(), tok, dev
-
-    tok = AutoTokenizer.from_pretrained(name, revision=revision)
-    if tok.pad_token is None:
-        tok.pad_token = tok.eos_token
-    model = AutoModelForCausalLM.from_pretrained(
-        name, revision=revision, torch_dtype=getattr(torch, dtype)
-    ).to(dev)
+        model.to(device=dev, dtype=getattr(torch, dtype))
+    else:
+        tok = AutoTokenizer.from_pretrained(name, revision=revision)
+        if tok.pad_token is None:
+            tok.pad_token = tok.eos_token
+        model = AutoModelForCausalLM.from_pretrained(
+            name, revision=revision, torch_dtype=getattr(torch, dtype)
+        ).to(dev)
+    model._layercollapse_final_layer = final_layer
     model.eval()
     return model, tok, dev
 
@@ -82,6 +88,10 @@ def hidden_states(
     attention_mask: torch.Tensor | None = None,
 ) -> list[torch.Tensor]:
     """Devuelve una lista de ``L+1`` tensores ``Z`` de forma ``(N, D)``: embeddings + cada capa.
+
+    La capa L contiene por defecto el residual a la entrada de la norma final
+    (``pre_norm``). Con ``load_model(..., final_layer="post_norm")`` contiene la salida
+    de esa norma, como en los estados ocultos originales de Hugging Face.
 
     Entrada: o bien ``tok`` + ``text`` (se tokeniza con truncado a ``max_length``), o bien
     ``input_ids`` de forma ``(N,)`` o ``(1, N)`` con ``attention_mask`` opcional. Se procesa
@@ -137,10 +147,10 @@ def _masked_hidden_states(
     attention_mask = attention_mask.to(device)
     if "position_ids" in forward_kwargs:
         forward_kwargs["position_ids"] = forward_kwargs["position_ids"].to(device)
-    out = model(
+    out = forward_with_hidden_states(
+        model,
         input_ids=input_ids,
         attention_mask=attention_mask,
-        output_hidden_states=True,
         **forward_kwargs,
     )
     keep = attention_mask.bool()
@@ -148,3 +158,31 @@ def _masked_hidden_states(
         [h[i, prompt_mask].float().cpu() for h in out.hidden_states]
         for i, prompt_mask in enumerate(keep)
     ]
+
+
+def forward_with_hidden_states(model: torch.nn.Module, **forward_kwargs):
+    """Ejecuta un forward con la representación configurada de la capa L y conserva el grafo."""
+    if getattr(model, "_layercollapse_final_layer", "pre_norm") == "post_norm":
+        return model(output_hidden_states=True, **forward_kwargs)
+
+    norm_names = {"gpt_neox": "final_layer_norm", "llama": "norm", "mamba": "norm_f"}
+    architecture = model.config.model_type
+    norm_name = norm_names.get(architecture)
+    if norm_name is None:
+        raise ValueError(f"Arquitectura sin soporte pre_norm: {architecture}. Usa post_norm.")
+    final_norm = getattr(model.base_model, norm_name)
+    residual: torch.Tensor | None = None
+
+    def capture_residual(_module: torch.nn.Module, args: tuple[torch.Tensor, ...]) -> None:
+        nonlocal residual
+        residual = args[0]
+
+    handle = final_norm.register_forward_pre_hook(capture_residual)
+    try:
+        out = model(output_hidden_states=True, **forward_kwargs)
+    finally:
+        handle.remove()
+    if residual is None:
+        raise RuntimeError("No se ejecutó la norma final del modelo")
+    out.hidden_states = (*out.hidden_states[:-1], residual)
+    return out

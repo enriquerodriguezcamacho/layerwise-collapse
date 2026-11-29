@@ -12,6 +12,7 @@ import yaml
 from layercollapse import train as train_mod
 from layercollapse.diagnosis import compression_layer
 from layercollapse.metrics import matrix_entropy
+from layercollapse.models import hidden_states, load_model
 from layercollapse.regularization import (
     EntropyRegConfig,
     bottleneck_entropy,
@@ -202,3 +203,19 @@ def test_auto_layers_use_compression_layer(tiny_gpt_neox, tiny_tokenizer) -> Non
     with pytest.raises(ValueError):
         train_mod.train(copy.deepcopy(tiny_gpt_neox), tiny_tokenizer, blocks, blocks, [], cfg,
                         [], device="cpu")
+
+
+@pytest.mark.parametrize("final_layer", ["pre_norm", "post_norm"])
+def test_regularizer_uses_configured_final_layer(final_layer: str) -> None:
+    torch.manual_seed(0)
+    model, tok, device = load_model("tiny:gpt_neox", device="cpu", final_layer=final_layer)
+    blocks = _blocks(tok)[:2]
+    layer = model.config.num_hidden_layers
+    states = torch.stack([hidden_states(model, input_ids=block)[layer] for block in blocks])
+    expected = layer_entropy(states, alpha=2.0).item()
+    cfg = TrainConfig(
+        max_steps=1, batch_size=len(blocks), warmup_steps=0, log_every=1, eval_every=1,
+        entropy_regularization=EntropyRegConfig(weight=0.1, layers=(layer,), alpha=2.0),
+    )
+    result = train_mod.train(model, tok, blocks, blocks, [], cfg, [], device=device)
+    assert result.log["reg_entropy"].iloc[0] == pytest.approx(expected, rel=1e-6)

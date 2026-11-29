@@ -61,8 +61,10 @@ def run(cfg: dict[str, Any]) -> TrainResult:
     t = cfg["training"]
     m, d = cfg["model"], cfg["data"]
     torch.manual_seed(tcfg.seed)
-    model, tok, dev = load_model(m["name"], m.get("revision", "main"), m.get("dtype", "float32"),
-                                 cfg["runtime"]["device"])
+    model, tok, dev = load_model(
+        m["name"], m.get("revision", "main"), m.get("dtype", "float32"),
+        cfg["runtime"]["device"], final_layer=m.get("final_layer", "pre_norm"),
+    )
 
     td = t["data"]
     dataset, subset = td.get("dataset", d["dataset"]), td.get("subset", d.get("subset"))
