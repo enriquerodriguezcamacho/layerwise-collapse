@@ -296,17 +296,41 @@ class Git:
     def remote_branch_exists(self, branch: str) -> bool:
         return bool(self("ls-remote", "--heads", "origin", branch, check=False))
 
-    def resume_branch(self, branch: str) -> None:
-        """Retoma una rama ya subida y la pone al día con la base."""
+    def resume_branch(self, branch: str) -> list[str]:
+        """Retoma una rama ya subida y la pone al día con la base.
+
+        Si el merge con la base da conflictos, deja el merge a medias (con los marcadores
+        de conflicto en los archivos) y devuelve la lista de archivos en conflicto para que
+        el agente los resuelva; el commit posterior del orquestador cierra el merge.
+        """
         self("checkout", self.base)
         self("pull", "--ff-only", "origin", self.base)
         self("fetch", "origin", f"{branch}:refs/remotes/origin/{branch}")
         self("checkout", "-B", branch, f"origin/{branch}")
         r = run(["git", "merge", "--no-edit", f"origin/{self.base}"], check=False)
-        if r.returncode != 0:
+        if r.returncode == 0:
+            return []
+        conflicts = self("diff", "--name-only", "--diff-filter=U").splitlines()
+        if not conflicts:
             self("merge", "--abort", check=False)
-            raise StopRun(f"La rama `{branch}` entra en conflicto con `{self.base}`; hay que "
-                          f"resolverlo a mano.\n\n```\n{(r.stdout + r.stderr)[-2000:]}\n```")
+            raise StopRun(f"No se pudo actualizar `{branch}` con `{self.base}`:\n\n```\n"
+                          f"{(r.stdout + r.stderr)[-2000:]}\n```")
+        if any(c.startswith(PROTECTED) for c in conflicts):
+            self("merge", "--abort", check=False)
+            raise StopRun(f"Conflicto en rutas protegidas al actualizar `{branch}`: {conflicts}")
+        return conflicts
+
+    def conflict_markers(self) -> list[str]:
+        """Archivos que aún contienen marcadores de conflicto."""
+        unmerged = self("diff", "--name-only", "--diff-filter=U").splitlines()
+        grep = run(["git", "grep", "-l", "-E", "^(<<<<<<< |>>>>>>> )"], check=False).stdout.split()
+        marker = re.compile(r"^(<<<<<<< |>>>>>>> )", re.M)
+        out = []
+        for f in sorted(set(unmerged) | set(grep)):
+            p = ROOT / f
+            if p.is_file() and marker.search(p.read_text(errors="replace")):
+                out.append(f)
+        return out
 
     def discard_changes(self) -> list[str]:
         """Descarta cambios no commiteados (no toca archivos ignorados como .agents/runs)."""
@@ -529,8 +553,11 @@ def process_issue(issue: dict, agent: str, cfg: dict, gh: GitHub, git: Git, ag: 
     gh.add_labels(n, [f"agent:{agent}", LABEL_WIP])
     prev_review = load_last_review(rundir)
     resumed = git.remote_branch_exists(branch)
+    conflicts: list[str] = []
     if resumed:
-        git.resume_branch(branch)
+        conflicts = git.resume_branch(branch)
+        if conflicts:
+            log(f"conflictos al actualizar con {git.base}: {conflicts}; los resolverá {agent}")
         gh.comment(n, f"Retomando el trabajo de **{agent}** en `{branch}` (revisa **{reviewer}**).")
     else:
         gh.comment(n, f"Turno de **{agent}** (implementa) y **{reviewer}** (revisa). Rama `{branch}`.")
@@ -546,14 +573,16 @@ def process_issue(issue: dict, agent: str, cfg: dict, gh: GitHub, git: Git, ag: 
                    "pero verifica solo con un smoke test en CPU con un modelo tiny."
                    if LABEL_GPU in labels_of(issue) else ""))
 
+    conflict_note = CONFLICT_NOTE.format(base=git.base, files="\n".join(f"- `{c}`" for c in conflicts)) \
+        if conflicts else ""
     if resumed and prev_review and prev_review.get("verdict") == "request_changes":
         # Retoma un PR atascado: primero atiende la última revisión pendiente.
         pr0 = gh.find_pr(branch) or "?"
-        summary = ag.work(agent, render("fix_review.md", **ctx, pr=pr0,
+        summary = ag.work(agent, conflict_note + render("fix_review.md", **ctx, pr=pr0,
                                         review=json.dumps(prev_review, ensure_ascii=False, indent=2)),
                           rundir / f"5-resume-{int(time.time())}")
     elif resumed:
-        summary = ag.work(agent, render("implement.md", **ctx) + RESUME_NOTE.format(base=git.base),
+        summary = ag.work(agent, conflict_note + render("implement.md", **ctx) + RESUME_NOTE.format(base=git.base),
                           rundir / f"5-resume-{int(time.time())}")
     else:
         summary = ag.work(agent, render("implement.md", **ctx), rundir / "1-implement")
@@ -567,6 +596,9 @@ def process_issue(issue: dict, agent: str, cfg: dict, gh: GitHub, git: Git, ag: 
         _guard(git, n, gh)
         ok, test_log = run_tests(cfg, args)
 
+    leftover = git.conflict_markers()
+    if leftover:
+        raise StopRun(f"Quedan marcadores de conflicto sin resolver en: {leftover}")
     if not git.has_changes() and not resumed and not args.dry_run:
         raise StopRun(f"{agent} no produjo cambios para #{n}.\n\nResumen del agente:\n{summary[:3000]}")
     trailer = f"\n\nImplementado-por: {agent}\nRevisado-por: {reviewer}\nCloses #{n}"
@@ -636,6 +668,21 @@ def process_issue(issue: dict, agent: str, cfg: dict, gh: GitHub, git: Git, ag: 
         except Exception as e:  # noqa: BLE001
             log(f"aviso: no se pudo {name} en #{n}: {str(e)[:200]}")
     log(f"#{n} cerrado")
+
+
+CONFLICT_NOTE = """## ANTES DE NADA: conflictos de merge
+
+Al actualizar esta rama con `{base}` han salido conflictos en:
+{files}
+
+Resuélvelos editando esos archivos (quita los marcadores `<<<<<<<`, `=======`, `>>>>>>>`),
+conservando a la vez lo que ya hay en `{base}` y el trabajo de esta rama. No ejecutes
+`git merge --abort`, `git commit` ni `git checkout`: el orquestador cierra el merge.
+Después ejecuta los tests.
+
+---
+
+"""
 
 
 RESUME_NOTE = """
