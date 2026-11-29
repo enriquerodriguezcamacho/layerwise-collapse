@@ -1,7 +1,9 @@
 # Fase 3: baseline + regularizador de entropía en el cuello de botella de compresión,
 #   loss = loss_LM - lambda * sum_{l in L_b} S_alpha(Z_l)
 # Mismos datos, pasos y semilla que train_baseline.yaml para comparar directamente.
-#   python scripts/train.py --config configs/train_entropy_reg.yaml
+#   sbatch scripts/slurm/train_baseline.sh configs/train_entropy_reg.yaml
+# Presupuesto completo en una GPU DGX BF16: ~6–11 GiB de VRAM y ~30–90 min,
+# estimados con datos en caché y evaluaciones en CPU.
 extends: train_baseline.yaml
 
 training:

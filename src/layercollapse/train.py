@@ -56,20 +56,21 @@ AMP_DTYPES = {"none": None, "bf16": torch.bfloat16, "fp16": torch.float16}
 
 @dataclass(frozen=True)
 class EarlyStoppingConfig:
-    """Capas (índices desde 1), límite de perplejidad y criterio de parada."""
+    """Capas (índices desde 1 o «auto» en el paso 0), límite de perplejidad y parada."""
 
-    layers: tuple[int, ...]
+    layers: tuple[int, ...] | str
     max_perplexity: float
     patience: int = 3
     entropy_threshold: float | None = None
 
     def __post_init__(self) -> None:
-        layers = tuple(self.layers)
-        if not layers or any(type(layer) is not int or layer < 1 for layer in layers):
-            raise ValueError("early_stopping.layers debe contener índices de capa positivos")
-        if len(set(layers)) != len(layers):
-            raise ValueError("early_stopping.layers no admite capas repetidas")
-        object.__setattr__(self, "layers", layers)
+        if self.layers != "auto":
+            layers = tuple(self.layers)
+            if not layers or any(type(layer) is not int or layer < 1 for layer in layers):
+                raise ValueError("early_stopping.layers debe ser 'auto' o índices positivos")
+            if len(set(layers)) != len(layers):
+                raise ValueError("early_stopping.layers no admite capas repetidas")
+            object.__setattr__(self, "layers", layers)
         if type(self.patience) is not int or self.patience < 1:
             raise ValueError("early_stopping.patience debe ser un entero positivo")
         if not math.isfinite(self.max_perplexity) or self.max_perplexity < 1:
@@ -322,6 +323,7 @@ def train(
     entropías. Con ``layers: auto`` L_b = {capa de máxima compresión en el paso 0}.
     """
     stopping = EarlyStopping(cfg.early_stopping) if cfg.early_stopping is not None else None
+    stopping_layers = cfg.early_stopping.layers if cfg.early_stopping is not None else ()
     reg = cfg.entropy_regularization
     reg_layers: list[int] = [] if reg is None or reg.layers == "auto" else list(reg.layers)
     needs_entropy = stopping is not None or (reg is not None and reg.layers == "auto")
@@ -361,6 +363,7 @@ def train(
         return TrainResult(log, pd.DataFrame(eval_rows), layers)
 
     def run_eval(step: int) -> bool:
+        nonlocal stopping_layers
         loss = evaluate_loss(model, eval_blocks, cfg.eval_batch_size, device, cfg.amp)
         try:
             perplexity = math.exp(loss)
@@ -373,15 +376,21 @@ def train(
                                   cfg.eval_batch_size, device)
             frame.insert(0, "step", step)
             layer_frames.append(frame)
+        if stopping_layers == "auto" or (reg is not None and not reg_layers):
+            bottleneck = compression_layer(frame["prompt_entropy"], frame["layer"])
+            if stopping_layers == "auto":
+                stopping_layers = (bottleneck,)
+            if reg is not None and not reg_layers:
+                reg_layers.append(bottleneck)
         if stopping is not None:
-            selected = stopping.config.layers
-            if max(selected) > frame["layer"].max():
+            if max(stopping_layers) > frame["layer"].max():
                 raise ValueError("early_stopping.layers contiene índices fuera del modelo")
-            entropies = frame.set_index("layer").loc[list(selected), "prompt_entropy"]
+            entropies = frame.set_index("layer").loc[list(stopping_layers), "prompt_entropy"]
             entropy = float(entropies.mean(skipna=False))
             eligible, improved, stop_reason = stopping.update(step, entropy, perplexity)
             row.update(
                 bottleneck_entropy=entropy,
+                early_stopping_layers=" ".join(map(str, stopping_layers)),
                 perplexity_ok=eligible,
                 best_step=stopping.best_step,
                 evaluations_without_improvement=stopping.evaluations_without_improvement,
@@ -389,9 +398,6 @@ def train(
             )
             if improved and checkpoint_dir is not None:
                 save_checkpoint(model, tok, optimizer, scheduler, step, checkpoint_dir)
-        if reg is not None and not reg_layers:
-            # layers: auto -> capa de máxima compresión medida antes de entrenar.
-            reg_layers.append(compression_layer(frame["prompt_entropy"], frame["layer"]))
         if reg is not None:
             row["reg_layers"] = " ".join(map(str, reg_layers))
         eval_rows.append(row)
@@ -429,7 +435,9 @@ def train(
             scaler.scale(total / cfg.grad_accum_steps).backward()
             step_loss += loss.detach().float().item() / cfg.grad_accum_steps
         scaler.unscale_(optimizer)
-        grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
+        grad_norm = torch.nn.utils.clip_grad_norm_(
+            model.parameters(), cfg.max_grad_norm, error_if_nonfinite=not use_scaler,
+        )
         lr = optimizer.param_groups[0]["lr"]
         scale_before = scaler.get_scale()
         scaler.step(optimizer)
@@ -451,12 +459,12 @@ def train(
                 log_row["reg_entropy"] = running_reg / running_count
             log_rows.append(log_row)
             running_loss, running_reg, running_count = 0.0, 0.0, 0
-        if should_eval and on_eval is not None:
-            on_eval(result())
         if checkpoint_dir is not None and (
             (cfg.save_every and step % cfg.save_every == 0) or step == cfg.max_steps
         ) and (stopping is None or stopping.best_step != step):
             save_checkpoint(model, tok, optimizer, scheduler, step, checkpoint_dir)
+        if should_eval and on_eval is not None:
+            on_eval(result())
         if should_stop:
             break
 
