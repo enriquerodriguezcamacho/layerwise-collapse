@@ -1,0 +1,42 @@
+# Baseline de la fase 3: preentrenamiento continuado de Pythia-70M en wikitext-103 con
+# monitorización de perplejidad y métricas por capa. Para Pythia-160M basta con cambiar
+# `extends: models/pythia-160m.yaml` y los directorios de salida.
+#   python scripts/train.py --config configs/train_baseline.yaml
+extends: models/pythia-70m.yaml
+
+# `data` (heredado de default.yaml): prompts fijos de validación para las métricas por capa.
+data:
+  num_prompts: 64
+  max_length: 128
+
+training:
+  data:                            # textos para el LM (por defecto, el dataset de `data`)
+    dataset: wikitext
+    subset: wikitext-103-raw-v1
+    train_split: train
+    eval_split: validation
+    num_train_texts: 200000        # líneas no vacías (~20M tokens); null = todo el split
+    num_eval_texts: null
+    num_eval_blocks: 128           # bloques fijos de validación para la perplejidad
+  seq_len: 512
+  max_steps: 2000                  # 2000 x 16 x 512 ≈ 16M tokens
+  batch_size: 16
+  grad_accum_steps: 1
+  lr: 1.0e-4                       # menor que el pico de Pythia (1e-3): entrenamiento continuado
+  min_lr_ratio: 0.1
+  warmup_steps: 100
+  weight_decay: 0.01
+  betas: [0.9, 0.95]
+  max_grad_norm: 1.0
+  amp: bf16                        # none | bf16 | fp16 (en CPU usar none)
+  log_every: 10
+  eval_every: 200
+  save_every: 500
+  eval_batch_size: 16
+  # Solo métricas sin vistas aumentadas (las de invarianza se calculan aparte con
+  # extract_metrics sobre los checkpoints guardados).
+  metrics: [prompt_entropy, effective_rank, curvature, dataset_entropy, dataset_effective_rank]
+  checkpoint_dir: checkpoints/train_baseline/pythia-70m
+
+output:
+  dir: results/train_baseline/pythia-70m

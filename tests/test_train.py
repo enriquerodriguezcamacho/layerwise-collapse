@@ -1,0 +1,191 @@
+"""Pruebas del baseline de entrenamiento con modelo tiny y datos sintéticos (sin red)."""
+
+from __future__ import annotations
+
+import math
+import sys
+from pathlib import Path
+
+import pandas as pd
+import pytest
+import torch
+import yaml
+
+from layercollapse.config import load_config
+from layercollapse.metrics import dataset_entropy, matrix_entropy
+from layercollapse.models import hidden_states, load_model
+from layercollapse.train import TrainConfig, layer_metrics, lr_factor, pack_texts
+from layercollapse import train as train_mod
+from scripts import train as train_script
+
+ROOT = Path(__file__).resolve().parents[1]
+METRICS = ["prompt_entropy", "effective_rank", "curvature", "dataset_entropy",
+           "dataset_effective_rank"]
+
+
+def test_lr_factor_warmup_and_cosine() -> None:
+    W, T, r = 10, 110, 0.1
+    assert lr_factor(0, W, T, r) == 0.0
+    assert lr_factor(5, W, T, r) == pytest.approx(0.5)
+    assert lr_factor(W, W, T, r) == pytest.approx(1.0)
+    # A mitad del coseno: r + (1 - r) / 2.
+    assert lr_factor(60, W, T, r) == pytest.approx(r + (1 - r) / 2)
+    assert lr_factor(T, W, T, r) == pytest.approx(r)
+    assert lr_factor(T + 50, W, T, r) == pytest.approx(r)
+    values = [lr_factor(s, W, T, r) for s in range(W, T + 1)]
+    assert all(a >= b for a, b in zip(values, values[1:]))
+    assert lr_factor(0, 0, T) == pytest.approx(1.0)
+
+
+def test_pack_texts_concatenates_with_eos(tiny_tokenizer) -> None:
+    eos = tiny_tokenizer.eos_token_id
+    blocks = pack_texts(tiny_tokenizer, ["abc", "de"], seq_len=3)
+    # Flujo: a b c <eos> d e <eos> (7 tokens) -> 2 bloques de 3, se descarta el último.
+    ids = tiny_tokenizer("abcde", add_special_tokens=False)["input_ids"]
+    expected = torch.tensor([ids[0], ids[1], ids[2], eos, ids[3], ids[4]]).view(2, 3)
+    assert torch.equal(blocks, expected)
+    assert pack_texts(tiny_tokenizer, ["abc", "de"], seq_len=2, max_blocks=1).shape == (1, 2)
+    with pytest.raises(ValueError):
+        pack_texts(tiny_tokenizer, ["ab"], seq_len=8)
+
+
+def test_layer_metrics_matches_direct_computation(tiny_gpt_neox, tiny_tokenizer) -> None:
+    prompts = ["Hola mundo", "Capa a capa sin padding", "Otra frase"]
+    df = layer_metrics(tiny_gpt_neox, tiny_tokenizer, prompts, METRICS, batch_size=2)
+    assert df["layer"].tolist() == [0, 1, 2]
+    assert df["depth"].tolist() == [0.0, 0.5, 1.0]
+    # Con padding en el lote, el resultado coincide con procesar cada prompt por separado.
+    states = [hidden_states(tiny_gpt_neox, tiny_tokenizer, p) for p in prompts]
+    for layer in range(3):
+        expected = sum(matrix_entropy(s[layer]) for s in states) / len(states)
+        assert df.loc[layer, "prompt_entropy"] == pytest.approx(expected, rel=1e-5)
+        R = torch.stack([s[layer].mean(dim=0) for s in states])
+        assert df.loc[layer, "dataset_entropy"] == pytest.approx(dataset_entropy(R), rel=1e-5)
+    with pytest.raises(ValueError):
+        layer_metrics(tiny_gpt_neox, tiny_tokenizer, prompts, ["infonce"])
+
+
+def test_train_config_validates() -> None:
+    with pytest.raises(ValueError):
+        TrainConfig(amp="int8")
+    with pytest.raises(ValueError):
+        TrainConfig(max_steps=0)
+
+
+def _tiny_blocks(tok) -> torch.Tensor:
+    return pack_texts(tok, ["abcdefgh " * 8] * 4, seq_len=16)
+
+
+def test_train_runs_without_torch_amp_grad_scaler(
+    tiny_gpt_neox, tiny_tokenizer, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # PyTorch 2.2 (versión mínima declarada) no expone torch.amp.GradScaler.
+    monkeypatch.delattr(torch.amp, "GradScaler", raising=False)
+    blocks = _tiny_blocks(tiny_tokenizer)
+    cfg = TrainConfig(max_steps=2, batch_size=2, warmup_steps=0, log_every=1, eval_every=2)
+    res = train_mod.train(tiny_gpt_neox, tiny_tokenizer, blocks, blocks, [], cfg, [],
+                          device="cpu")
+    assert res.log["step"].tolist() == [1, 2]
+    assert res.eval["step"].tolist() == [0, 2]
+
+
+def test_scheduler_does_not_advance_on_skipped_step(
+    tiny_gpt_neox, tiny_tokenizer, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class SkipFirstScaler:
+        """Imita GradScaler: en el primer paso omite optimizer.step() y reduce la escala."""
+
+        def __init__(self) -> None:
+            self.scale_value, self.calls = 1.0, 0
+
+        def scale(self, loss):
+            return loss
+
+        def unscale_(self, optimizer) -> None:
+            pass
+
+        def get_scale(self) -> float:
+            return self.scale_value
+
+        def step(self, optimizer) -> None:
+            self.calls += 1
+            if self.calls > 1:
+                optimizer.step()
+
+        def update(self) -> None:
+            if self.calls == 1:
+                self.scale_value /= 2
+
+    monkeypatch.setattr(train_mod, "_grad_scaler", lambda enabled: SkipFirstScaler())
+    blocks = _tiny_blocks(tiny_tokenizer)
+    cfg = TrainConfig(max_steps=3, batch_size=2, lr=1.0, warmup_steps=4, log_every=1,
+                      eval_every=3)
+    res = train_mod.train(tiny_gpt_neox, tiny_tokenizer, blocks, blocks, [], cfg, [],
+                          device="cpu")
+    # Warmup lineal s/4: el paso omitido no consume warmup, así que lr = 0, 0, 1/4.
+    assert res.log["lr"].tolist() == pytest.approx([0.0, 0.0, 0.25])
+
+
+def test_baseline_config_loads() -> None:
+    cfg = load_config(ROOT / "configs/train_baseline.yaml")
+    tcfg = train_script.train_config(cfg)
+    assert cfg["model"]["name"] == "EleutherAI/pythia-70m"
+    assert tcfg.amp == "bf16" and tcfg.max_steps > tcfg.warmup_steps
+    assert set(cfg["training"]["metrics"]) <= set(METRICS)
+
+
+def test_smoke_training_loss_decreases_and_writes_csvs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Texto periódico: un LM a nivel de carácter lo aprende en pocos pasos.
+    synthetic = ["abcdefgh " * 8] * 40
+    prompts = ["abcdefgh abcd", "hgfedcba hgfe", "aabbccdd eeff"]
+
+    def fake_load_prompts(dataset, subset, split, num, min_chars=200):
+        return prompts if split == "test" else synthetic
+
+    monkeypatch.setattr(train_script, "load_prompts", fake_load_prompts)
+    output, ckpt = tmp_path / "results", tmp_path / "checkpoints"
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.safe_dump({
+        "model": {"name": "tiny:gpt_neox", "revision": "main", "dtype": "float32"},
+        "data": {"dataset": "local", "split": "test", "num_prompts": 3, "max_length": 16},
+        "metrics": {"alpha": 1.0},
+        "runtime": {"seed": 0, "device": "cpu"},
+        "training": {
+            "data": {"num_eval_blocks": 4}, "seq_len": 32, "max_steps": 30,
+            "batch_size": 4, "grad_accum_steps": 2, "lr": 1e-2, "warmup_steps": 3,
+            "log_every": 5, "eval_every": 15, "save_every": 15, "eval_batch_size": 4,
+            "metrics": METRICS, "checkpoint_dir": str(ckpt),
+        },
+        "output": {"dir": str(output)},
+    }))
+    monkeypatch.setattr(sys, "argv", ["train.py", "--config", str(config)])
+    torch.manual_seed(0)
+
+    train_script.main()
+
+    log = pd.read_csv(output / "train_log.csv")
+    assert list(log.columns) == ["step", "lr", "loss", "grad_norm"]
+    assert log["step"].tolist() == [5, 10, 15, 20, 25, 30]
+    assert log["loss"].iloc[-1] < 0.5 * log["loss"].iloc[0]
+    assert (log["grad_norm"] > 0).all()
+
+    ev = pd.read_csv(output / "eval.csv")
+    assert ev["step"].tolist() == [0, 15, 30]
+    assert ev["perplexity"].iloc[-1] < 0.5 * ev["perplexity"].iloc[0]
+    assert ev["perplexity"].to_numpy() == pytest.approx(ev["eval_loss"].map(math.exp).to_numpy())
+
+    layers = pd.read_csv(output / "layer_metrics.csv")
+    assert list(layers.columns) == ["step", "layer", "depth", *METRICS]
+    assert layers["step"].tolist() == [0] * 3 + [15] * 3 + [30] * 3
+    assert layers[METRICS].notna().all().all()
+
+    assert sorted(p.name for p in ckpt.iterdir()) == ["step15", "step30"]
+    assert (ckpt / "step30" / "trainer_state.pt").exists()
+    # El checkpoint final se recarga y reproduce la perplejidad de la última evaluación.
+    reloaded, tok, _ = load_model(str(ckpt / "step30"), device="cpu")
+    blocks = pack_texts(tok, synthetic, 32, max_blocks=4)
+    with torch.no_grad():
+        loss = reloaded(input_ids=blocks, labels=blocks).loss.item()
+    assert loss == pytest.approx(ev["eval_loss"].iloc[-1], rel=1e-4)
