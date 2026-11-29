@@ -15,16 +15,21 @@ import torch.nn.functional as F
 # centrado (filas iguales a la media, dispersión entre clases nula) salvo redondeo.
 _NULL_REL_TOL = 1e-12
 
-def _normalized_gram_eigvals(Z: torch.Tensor, eps: float = 1e-12) -> torch.Tensor:
+def _normalized_gram_eigvals(Z: torch.Tensor) -> torch.Tensor:
     """Autovalores de K = Z Z^T / tr(Z Z^T), que suman 1.
 
     Los autovalores no nulos de Z Z^T coinciden con los de Z^T Z, así que se usa
-    la matriz más pequeña de las dos.
+    la matriz más pequeña de las dos. Si la traza es nula (Z = 0) devuelve un vector de
+    ceros; cualquier traza positiva, por pequeña que sea, se divide tal cual (sin un mínimo
+    absoluto en el denominador, que rompía la invariancia ante reescalado de Z).
     """
     Z = Z.double()
     G = Z @ Z.T if Z.shape[0] <= Z.shape[1] else Z.T @ Z
     lam = torch.linalg.eigvalsh(G).clamp_min(0.0)
-    return lam / lam.sum().clamp_min(eps)
+    total = lam.sum()
+    if total <= 0:
+        return torch.zeros_like(lam)
+    return lam / total
 
 
 def matrix_entropy(Z: torch.Tensor, alpha: float = 1.0, normalize: bool = True) -> float:
@@ -87,6 +92,12 @@ def prompt_entropy(Z: torch.Tensor, alpha: float = 1.0, normalize: bool = True) 
     referencia por defecto). Tras centrar, rango(Z~) <= N - 1, así que el máximo alcanzable con
     N <= D es log(N-1)/log(N) < 1; se mantiene el divisor de la referencia para comparar.
     Es invariante a sumar un mismo vector a todos los tokens.
+
+    Diferencia deliberada: la referencia aplica ``torch.clamp(cov, min=0)`` a la Gram
+    *elemento a elemento* antes de los autovalores. Eso no es truncar el espectro: anula los
+    productos escalares negativos entre tokens, con lo que la matriz deja de ser semidefinida
+    positiva y el resultado depende de si se forma Z~ Z~^T o Z~^T Z~ (que tienen el mismo
+    espectro no nulo). Aquí solo se truncan a 0 los *autovalores* negativos de redondeo.
     """
     return matrix_entropy(center_and_normalize_rows(Z), alpha=alpha, normalize=normalize)
 
@@ -160,13 +171,24 @@ def curvature(Z: torch.Tensor, eps: float = 1e-12) -> float:
     recta); aquí se usa el coseno con signo, como en la definición del paper; (2) la
     referencia normaliza antes las filas de Z (centrado + L2); aquí se mide la trayectoria
     original; (3) con N < 3 la referencia devuelve 0 y aquí se lanza un error.
+
+    Convención para desplazamientos nulos (como la referencia): si ||v_k|| o ||v_{k+1}|| es
+    nulo (tokens consecutivos iguales salvo redondeo: norma <= 1e-12 * max_i ||z_i||), el
+    ángulo está indefinido y se toma c_k = 0; el par cuenta en la media. Así una trayectoria
+    constante (colapso total) tiene curvatura 0 y no pi/2.
     """
     if Z.shape[0] < 3:
         raise ValueError("curvature necesita al menos 3 tokens")
-    V = (Z[1:] - Z[:-1]).double()
+    Z = Z.double()
+    V = Z[1:] - Z[:-1]
+    norms = V.norm(dim=1)
+    scale = Z.norm(dim=1).max().clamp_min(eps)
+    null = norms <= _NULL_REL_TOL * scale
     num = (V[:-1] * V[1:]).sum(dim=1)
-    den = V[:-1].norm(dim=1) * V[1:].norm(dim=1)
-    cos = (num / den.clamp_min(eps)).clamp(-1.0, 1.0)
+    den = norms[:-1] * norms[1:]
+    defined = ~(null[:-1] | null[1:])
+    cos = torch.ones_like(num)
+    cos[defined] = (num[defined] / den[defined]).clamp(-1.0, 1.0)
     return torch.arccos(cos).mean().item()
 
 

@@ -28,20 +28,25 @@ from layercollapse.metrics import (
     dataset_effective_rank,
     dataset_entropy,
     effective_rank,
-    prompt_entropy,
+    matrix_entropy,
 )
 from layercollapse.models import batched_hidden_states, forward_with_hidden_states
 from layercollapse.regularization import EntropyRegConfig, bottleneck_entropy
 
 # Métricas por prompt: se promedian sobre los prompts en cada capa.
+# Durante el entrenamiento, "prompt_entropy" y "dataset_entropy" son la entropía matricial
+# *sin* centrar ni normalizar filas (la misma cantidad que optimiza el regularizador de
+# ``regularization.py``), no ``metrics.prompt_entropy``: esa señal decide ``entropy_threshold``,
+# el mejor checkpoint y la capa con ``entropy_regularization.layers=auto``. Cambiarla queda
+# pendiente de decidir junto con el regularizador (docs/auditoria.md, P1).
 PROMPT_METRICS: dict[str, Callable[[torch.Tensor, float], float]] = {
-    "prompt_entropy": lambda Z, alpha: prompt_entropy(Z, alpha=alpha),
+    "prompt_entropy": lambda Z, alpha: matrix_entropy(Z, alpha=alpha),
     "effective_rank": lambda Z, alpha: effective_rank(Z),
     "curvature": lambda Z, alpha: curvature(Z),
 }
 # Métricas de dataset: una por capa sobre las medias de tokens de cada prompt, forma (P, D).
 DATASET_METRICS: dict[str, Callable[[torch.Tensor, float], float]] = {
-    "dataset_entropy": lambda R, alpha: dataset_entropy(R, alpha=alpha),
+    "dataset_entropy": lambda R, alpha: dataset_entropy(R, alpha=alpha, preprocess=False),
     "dataset_effective_rank": lambda R, alpha: dataset_effective_rank(R),
 }
 SUPPORTED_METRICS = tuple(PROMPT_METRICS) + tuple(DATASET_METRICS)

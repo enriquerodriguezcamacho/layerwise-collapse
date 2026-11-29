@@ -62,6 +62,33 @@ def test_zigzag_curvature():
     assert abs(curvature(Z) - math.pi / 2) < 1e-6
 
 
+@pytest.mark.parametrize("alpha", [1.0, 2.0])
+@pytest.mark.parametrize("scale", [1e-8, 1e-3, 1.0, 1e6])
+def test_matrix_entropy_is_scale_invariant(alpha, scale):
+    # K = Z Z^T / tr(Z Z^T) no cambia al reescalar Z, aunque la traza sea < 1e-12.
+    I3 = torch.eye(3, dtype=torch.float64)
+    assert matrix_entropy(scale * I3, alpha=alpha) == pytest.approx(1.0, abs=1e-12)
+    torch.manual_seed(0)
+    Z = torch.randn(5, 8, dtype=torch.float64)
+    assert matrix_entropy(scale * Z, alpha=alpha) == pytest.approx(
+        matrix_entropy(Z, alpha=alpha), abs=1e-10)
+
+
+def test_constant_trajectory_has_zero_curvature():
+    # Colapso total: todos los desplazamientos son nulos -> ángulo indefinido -> 0, no pi/2.
+    assert curvature(torch.zeros(3, 2)) == 0.0
+    assert curvature(torch.ones(5, 4)) == 0.0
+
+
+def test_repeated_token_counts_as_zero_angle():
+    # v = [(1,0), (0,0), (0,1)]: los dos pares incluyen un desplazamiento nulo -> c = 0.
+    Z = torch.tensor([[0.0, 0.0], [1.0, 0.0], [1.0, 0.0], [1.0, 1.0]])
+    assert curvature(Z) == 0.0
+    # v = [(1,0), (0,1), (0,0)]: pares (pi/2, 0) -> media pi/4.
+    Z = torch.tensor([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [1.0, 1.0]])
+    assert curvature(Z) == pytest.approx(math.pi / 4, abs=1e-12)
+
+
 def _prompt_means(prompts):
     """Media sobre tokens de cada prompt: (P, D)."""
     return torch.stack([Z.mean(dim=0) for Z in prompts])

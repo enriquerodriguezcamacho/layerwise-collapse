@@ -20,12 +20,12 @@ Issue #40. Resultado: **OK** (correcto tal cual, a veces con un test de verifica
 | Token de padding | `pad_token = eos_token` si falta (Pythia, Llama 3); no afecta porque el padding se enmascara y se elimina | OK | `models.py` `load_model` |
 | Semillas | `torch.manual_seed(runtime.seed)`; aumentos con un `Random(seed)` local; permutaciones de DiME con un `Generator` local; la muestra etiquetada se baraja con la semilla | OK | `extract_metrics.py`, `augment.py`, `metrics.py` `dime`, `data.py` `load_labeled_texts` |
 | Carga de prompts | Primeros `num_prompts` textos con ≥ 200 caracteres (deterministas; así `curvature` tiene N ≥ 3) | OK (ver pendiente P5) | `data.py` `load_prompts` |
-| Entropía matricial α=1 y α=2 | Fórmula de Rényi sobre la Gram normalizada por la traza, autovalores en `float64`, divisor `log(min(N, D))` (= `maxEntropy` de la referencia) | **corregido**: con `Z = 0` y α≠1 devolvía `inf` (log de una suma vacía) | `metrics.py` `matrix_entropy`; `test_zero_matrix_has_zero_entropy` |
-| Entropía de prompt | La referencia centra los tokens de cada prompt y normaliza cada fila en L2 (`normalize`) antes de la Gram; aquí se usaba `Z` sin preprocesar, y la dirección media común dominaba el espectro (entropía ≈ 0) | **corregido**: nueva `prompt_entropy` (con `center_and_normalize_rows`) usada en `extract_metrics` y en la monitorización de `train` | `metrics.py` `prompt_entropy`, `center_and_normalize_rows`; `test_prompt_entropy_*`, `test_cli_writes_dataset_metrics_and_depth` |
+| Entropía matricial α=1 y α=2 | Fórmula de Rényi sobre la Gram normalizada por la traza, autovalores en `float64`, divisor `log(min(N, D))` (= `maxEntropy` de la referencia) | **corregido**: con `Z = 0` y α≠1 devolvía `inf` (log de una suma vacía); con traza positiva < 1e-12 el mínimo absoluto del denominador dejaba un espectro que no sumaba 1 (`1e-8·I₃`, α=2 daba ≈ 15.8 en vez de 1). Ahora la traza nula se trata aparte y no hay mínimo | `metrics.py` `matrix_entropy`, `_normalized_gram_eigvals`; `test_zero_matrix_has_zero_entropy`, `test_matrix_entropy_is_scale_invariant` |
+| Entropía de prompt | La referencia centra los tokens de cada prompt y normaliza cada fila en L2 (`normalize`) antes de la Gram; aquí se usaba `Z` sin preprocesar, y la dirección media común dominaba el espectro (entropía ≈ 0) | **corregido**: nueva `prompt_entropy` (con `center_and_normalize_rows`) usada en `extract_metrics`. La monitorización de `train` mantiene la entropía sin preprocesar porque controla el umbral, el mejor checkpoint y la capa `auto` del regularizador (ver P1) | `metrics.py` `prompt_entropy`, `center_and_normalize_rows`; `test_prompt_entropy_*`, `test_cli_writes_dataset_metrics_and_depth` |
 | Entropía de dataset | Media de los tokens reales de cada prompt (igual que la referencia); faltaba el mismo centrado y normalizado sobre los prompts | **corregido**: `dataset_entropy(preprocess=True)` por defecto; el centrado es global, no por lote (diferencia documentada) | `metrics.py` `dataset_entropy`; `test_dataset_entropy_ignores_common_mean_direction` |
 | `clamp(cov, min=0)` de la referencia | La referencia trunca a 0 los elementos negativos de la Gram **elemento a elemento** (eso rompe la semidefinición positiva y depende de si se forma `ZZᵀ` o `ZᵀZ`) | Diferencia deliberada: no se replica (docstring) | `metrics.py` `prompt_entropy` (docstring); `tests/test_metrics.py` `reference_entropy` |
 | Rango efectivo (sin centrar y centrado) | Roy & Vetterli con valores singulares en `float64`; no está en la referencia (que usa TwoNN). Sin centrar por defecto para detectar el colapso hacia una dirección común; `center=True` recupera el rango de la parte variable | OK (test nuevo con solución analítica para el centrado) | `metrics.py` `effective_rank`; `test_effective_rank_centered_removes_common_direction` |
-| Curvatura | arccos del coseno con signo entre diferencias consecutivas (Hosseini & Fedorenko). La referencia usa `|cos|` y filas normalizadas | OK; diferencias documentadas en el docstring (ver P6) | `metrics.py` `curvature` |
+| Curvatura | arccos del coseno con signo entre diferencias consecutivas (Hosseini & Fedorenko). La referencia usa `|cos|` y filas normalizadas | **corregido**: un desplazamiento nulo daba π/2 (denominador truncado), así que una trayectoria constante parecía un giro recto; ahora ese par vale 0, como en la referencia. Resto de diferencias documentadas en el docstring (ver P6) | `metrics.py` `curvature`; `test_constant_trajectory_has_zero_curvature`, `test_repeated_token_counts_as_zero_angle` |
 | InfoNCE | Coseno, τ = 0.1 y centrado de vistas como en la referencia; aquí es simétrica (media de L₁₂ y L₂₁) y la referencia solo calcula L₁₂ | OK; diferencia documentada | `metrics.py` `infonce`, `center_views` |
 | LiDAR | δ = 1e-4 y divisor P·K de Σ_w como en la referencia; la referencia divide Σ_b por P (aquí P−1), lo que no cambia LiDAR; la referencia devuelve log(LiDAR) | OK; diferencias documentadas | `metrics.py` `lidar` |
 | DiME | Kernel coseno = Gram lineal tras `center_views`; 10 permutaciones con semilla | OK; la equivalencia con `repitl.doe` no se ha verificado (paquete externo) | `metrics.py` `dime` |
@@ -37,10 +37,13 @@ Issue #40. Resultado: **OK** (correcto tal cual, a veces con un test de verifica
 ### Pendientes (no se cambian en este issue)
 
 - **P1. Regularizador de entropía (#15) sin preprocesar.** `regularization.differentiable_matrix_entropy`
-  sigue la fórmula de `matrix_entropy` sobre `Z` tal cual, mientras que la `prompt_entropy`
-  que se monitoriza (y que usa el early stopping de #16) ahora centra y normaliza filas. Hay que
-  decidir si el regularizador optimiza la misma cantidad que se mide (centrar y normalizar es
-  diferenciable). Necesita un issue propio.
+  sigue la fórmula de `matrix_entropy` sobre `Z` tal cual. Para no desacoplar objetivo y
+  controles, la monitorización de `train` (columnas `prompt_entropy` y `dataset_entropy`, que
+  usan `entropy_threshold`, la selección del mejor checkpoint de #16 y
+  `entropy_regularization.layers=auto`) **sigue sin preprocesar**, a diferencia de
+  `extract_metrics`. Hay que decidir si regularizador y controles pasan a la entropía centrada
+  y normalizada (es diferenciable); el cambio exige recalibrar `entropy_threshold`. Necesita un
+  issue propio.
 - **P2. Posible fuga en el probing con SST-2.** El split `train` de GLUE/SST-2 contiene frases y
   subfrases de los mismos árboles sintácticos, así que un reparto al azar puede poner fragmentos
   de una misma oración en train y en test. Opciones: `fancyzhx/ag_news`, o usar `validation`
