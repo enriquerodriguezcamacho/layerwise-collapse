@@ -89,6 +89,30 @@ def test_zero_matrix_defined(alpha: float) -> None:
 
 
 @pytest.mark.parametrize("alpha", [1.0, 2.0])
+@pytest.mark.parametrize("scale", [1e-200, 1e200])
+def test_scale_invariance_at_float64_extremes(alpha: float, scale: float) -> None:
+    Z = torch.diag(torch.tensor([1.0, 2.0], dtype=torch.float64)).requires_grad_()
+    expected = differentiable_matrix_entropy(Z, alpha)
+    actual = differentiable_matrix_entropy(Z * scale, alpha)
+    assert actual.item() == pytest.approx(expected.item())
+    (grad,) = torch.autograd.grad(actual, Z)
+    (expected_grad,) = torch.autograd.grad(expected, Z)
+    torch.testing.assert_close(grad, expected_grad)
+
+
+def test_layer_entropy_ignores_fully_padded_prompts() -> None:
+    hidden = torch.stack([torch.eye(2), torch.full((2, 2), float("nan"))]).requires_grad_()
+    mask = torch.tensor([[True, True], [False, False]])
+    assert layer_entropy(hidden, attention_mask=mask).item() == pytest.approx(1.0)
+    value = layer_entropy(hidden, attention_mask=torch.zeros_like(mask))
+    assert value.item() == 0.0
+    (grad,) = torch.autograd.grad(value, hidden)
+    assert torch.equal(grad, torch.zeros_like(grad))
+    with pytest.raises(ValueError, match="attention_mask"):
+        layer_entropy(hidden, attention_mask=mask[:1])
+
+
+@pytest.mark.parametrize("alpha", [1.0, 2.0])
 def test_value_matches_matrix_entropy(alpha: float) -> None:
     torch.manual_seed(2)
     Z = torch.randn(10, 6)

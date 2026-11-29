@@ -1,0 +1,14 @@
+#   sbatch scripts/slurm/train_baseline.sh configs/train_early_stopping.yaml
+# Presupuesto completo en una GPU DGX BF16: ~6–10 GiB de VRAM y ~20–60 min,
+# estimados con datos en caché y evaluaciones en CPU.
+extends: train_baseline.yaml
+
+training:
+  early_stopping:
+    layers: auto                   # Fija la capa de máxima compresión del paso 0.
+    max_perplexity: 100.0           # Límite absoluto para optar a mejor checkpoint.
+    patience: 3                    # Evaluaciones consecutivas sin nuevo máximo admisible.
+  checkpoint_dir: checkpoints/train_early_stopping/pythia-70m
+
+output:
+  dir: results/train_early_stopping/pythia-70m

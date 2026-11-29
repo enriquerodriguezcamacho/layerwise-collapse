@@ -8,7 +8,7 @@ la sección ``data`` (los mismos que usa ``extract_metrics``). Escribe en ``outp
 - ``train_log.csv``: step, lr, loss, grad_norm y, con ``training.entropy_regularization``,
   reg_entropy (suma de entropías de las capas regularizadas; ``loss`` es solo loss_LM)
 - ``eval.csv``: step, eval_loss, perplexity y, si se activa la parada temprana,
-  entropía media del cuello de botella, cumplimiento del límite de perplejidad,
+  capas monitorizadas, entropía media del cuello de botella, cumplimiento del límite de perplejidad,
   mejor paso, contador de paciencia y motivo de parada; con regularización, reg_layers
 - ``layer_metrics.csv``: step, layer, depth, métricas...
 

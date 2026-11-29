@@ -1,0 +1,13 @@
+#   sbatch scripts/slurm/train_baseline.sh configs/train_entropy_reg_160m.yaml
+# Presupuesto completo en una GPU DGX BF16: ~8–15 GiB de VRAM y ~40–120 min,
+# estimados con datos en caché y evaluaciones en CPU.
+extends: train_entropy_reg.yaml
+
+model:
+  name: EleutherAI/pythia-160m
+
+training:
+  checkpoint_dir: checkpoints/train_entropy_reg/pythia-160m
+
+output:
+  dir: results/train_entropy_reg/pythia-160m

@@ -63,12 +63,14 @@ def differentiable_matrix_entropy(
     if not any(math.isclose(alpha, a) for a in SUPPORTED_ALPHAS):
         raise ValueError(f"alpha debe ser uno de {SUPPORTED_ALPHAS}: {alpha}")
     Z = Z.double()
-    # Se normaliza Z por su norma de Frobenius *antes* de formar la Gram: tr(Zn Zn^T) = 1,
-    # así que K = Zn Zn^T sin dividir por la traza ni acotarla (S es invariante a escala
-    # para cualquier Z != 0). Z = 0 no tiene espectro definido: se define S(0) = 0 con
-    # gradiente nulo (``torch.where`` evita sincronizar con la CPU y los NaN en backward).
+    if Z.numel() == 0:
+        return Z.sum()
+    # El máximo mantiene la norma en un rango representable. Su derivada se cancela
+    # en Z / ||Z||_F, así que se puede tratar como constante.
+    scale = Z.detach().abs().amax()
+    nonzero = scale != 0
+    Z = Z / torch.where(nonzero, scale, torch.ones_like(scale))
     norm = torch.linalg.matrix_norm(Z)
-    nonzero = norm > 0
     Zn = Z / torch.where(nonzero, norm, torch.ones_like(norm))
     K = Zn @ Zn.T if Z.shape[0] <= Z.shape[1] else Zn.T @ Zn
     if math.isclose(alpha, 2.0):
@@ -89,13 +91,18 @@ def layer_entropy(
     """Entropía media sobre prompts de una capa: (1/B) sum_b S_alpha(Z_b).
 
     ``hidden`` tiene forma (B, S, D). Con ``attention_mask`` (B, S) se descartan las
-    posiciones de padding de cada prompt antes de formar Z_b (N_b, D).
+    posiciones de padding antes de formar Z_b (N_b, D). Los prompts vacíos se
+    excluyen de la media. Un lote sin tokens aporta cero con gradiente nulo.
     """
     if attention_mask is None:
         values = [differentiable_matrix_entropy(h, alpha) for h in hidden]
     else:
-        values = [differentiable_matrix_entropy(h[m.bool()], alpha)
-                  for h, m in zip(hidden, attention_mask)]
+        if attention_mask.shape != hidden.shape[:2]:
+            raise ValueError("attention_mask debe tener la forma (B, S) de hidden")
+        prompts = [h[m] for h, m in zip(hidden, attention_mask.bool())]
+        values = [differentiable_matrix_entropy(h, alpha) for h in prompts if len(h)]
+        if not values:
+            return hidden[attention_mask.bool()].double().sum()
     return torch.stack(values).mean()
 
 
