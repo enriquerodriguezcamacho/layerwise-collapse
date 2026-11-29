@@ -5,7 +5,7 @@ model:
   dtype: float32
 
 data:
-  dataset: wikitext
+  dataset: Salesforce/wikitext     # id con organización: huggingface_hub reciente rechaza "wikitext"
   subset: wikitext-103-raw-v1
   split: validation
   num_prompts: 64
