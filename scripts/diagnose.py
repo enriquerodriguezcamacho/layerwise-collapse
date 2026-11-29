@@ -31,7 +31,7 @@ else:
     from make_figures import read_model_csvs
 
 PROFILE_FIELDS = ["peak_layer", "onset_layer", "onset_depth", "max_drop_layer", "concentration",
-                  "kind"]
+                  "recovery", "kind"]
 COLUMNS = [
     "model", "num_layers",
     "compression_layer", "compression_depth",
@@ -64,6 +64,7 @@ def _profile_columns(prefix: str, profile: CollapseProfile, num_layers: int) -> 
         f"{prefix}_onset_depth": None if onset is None else onset / num_layers,
         f"{prefix}_max_drop_layer": profile.max_drop_layer,
         f"{prefix}_concentration": profile.concentration,
+        f"{prefix}_recovery": profile.recovery,
         f"{prefix}_kind": profile.kind,
     }
 

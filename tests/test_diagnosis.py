@@ -23,6 +23,7 @@ def test_step_is_abrupt_and_ramp_is_gradual():
     assert (step.peak_layer, step.onset_layer, step.kind) == (0, 4, "abrupt")
     assert step.max_drop_layer == 4
     assert step.concentration == pytest.approx(1.0)
+    assert step.recovery == pytest.approx(0.2)        # el colapso persiste: 2 / 10
 
     ramp = collapse_profile(RAMP)
     assert (ramp.peak_layer, ramp.onset_layer, ramp.kind) == (0, 2, "gradual")
@@ -37,6 +38,25 @@ def test_max_drop_layer_can_differ_from_onset():
     assert (profile.peak_layer, profile.onset_layer, profile.max_drop_layer) == (2, 3, 6)
     assert profile.concentration == pytest.approx((70.8 - 16.8) / (79.4 - 16.8))
     assert profile.kind == "abrupt"
+
+
+def test_valley_that_recovers_is_detected():
+    # Rango centrado de Pythia-70M (redondeado): cae de golpe en la capa 3 y se recupera hasta
+    # superar el pico al final. Con el máximo global (capa 6) no se vería ninguna caída.
+    profile = collapse_profile([70.4, 83.5, 86.6, 66.6, 65.6, 79.5, 88.4])
+    assert (profile.peak_layer, profile.onset_layer, profile.max_drop_layer) == (2, 3, 3)
+    assert profile.concentration == pytest.approx(20.0 / 21.0)   # suelo en la capa 4
+    assert profile.recovery == pytest.approx(88.4 / 86.6)
+    assert profile.kind == "abrupt"
+
+
+def test_only_the_first_episode_is_described():
+    # Cae un 20 %, supera el pico (fin del episodio) y después se desploma: se describe el
+    # primer episodio, y la recuperación indica que al final la curva está colapsada.
+    profile = collapse_profile([10.0, 8.0, 12.0, 1.0])
+    assert (profile.peak_layer, profile.onset_layer, profile.max_drop_layer) == (0, 1, 1)
+    assert profile.concentration == pytest.approx(1.0)
+    assert profile.recovery == pytest.approx(0.1)
 
 
 @pytest.mark.parametrize("k", [1, 2, 3, 4, 6, 10])
@@ -72,8 +92,8 @@ def test_exponential_decay_is_gradual_only_in_log_scale():
     assert log_profile.onset_layer == linear.onset_layer == 2
 
 
-def test_onset_is_searched_after_the_peak():
-    # Los valores bajos antes del pico (subida inicial) no cuentan como colapso.
+def test_initial_rise_is_not_a_collapse():
+    # Los valores bajos antes del pico (subida inicial) no caen respecto al máximo acumulado.
     y = [2.0, 5.0, 10.0, 10.0, 9.5, 7.0, 3.0]
     assert collapse_onset(y) == 5
     assert collapse_profile(y).peak_layer == 2
@@ -84,6 +104,7 @@ def test_flat_or_rising_curves_have_no_collapse(y):
     profile = collapse_profile(y)
     assert profile.onset_layer is None and profile.max_drop_layer is None
     assert profile.concentration == 0.0
+    assert profile.recovery >= 1.0
     assert profile.kind == "none"
 
 
@@ -97,11 +118,13 @@ def test_small_drop_below_threshold_is_not_a_collapse():
 
 def test_concentration_invariances():
     y = np.random.default_rng(0).uniform(1.0, 10.0, size=12)
-    c = drop_concentration(y)
-    assert drop_concentration(3.0 * y + 7.0) == pytest.approx(c)
-    # En escala log es invariante a y -> a * y^b (a, b > 0).
-    c_log = drop_concentration(y, log=True)
-    assert drop_concentration(5.0 * y**2.5, log=True) == pytest.approx(c_log)
+    # El umbral de inicio es relativo: reescalar no cambia el episodio ni la concentración.
+    assert drop_concentration(3.0 * y) == pytest.approx(drop_concentration(y))
+    assert drop_concentration(3.0 * y, log=True) == pytest.approx(drop_concentration(y, log=True))
+    # En una curva decreciente el episodio es siempre [0, L], así que también da igual sumar
+    # una constante (en general no: el desplazamiento puede mover el inicio).
+    decreasing = np.sort(y)[::-1]
+    assert drop_concentration(3.0 * decreasing + 7.0) == pytest.approx(drop_concentration(decreasing))
 
 
 def test_noisy_ramp_is_still_gradual():

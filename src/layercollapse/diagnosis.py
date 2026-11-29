@@ -39,6 +39,7 @@ class CollapseProfile:
     onset_layer: int | None
     max_drop_layer: int | None
     concentration: float
+    recovery: float
     kind: str
 
 
@@ -104,62 +105,94 @@ def _check_fraction(name: str, value: float, include_one: bool) -> None:
         raise ValueError(f"{name} debe estar en {interval}")
 
 
+def _episode(y: np.ndarray, drop: float) -> tuple[int, int | None, int]:
+    """Posiciones (pico, inicio, suelo) del primer episodio de caída de ``y``.
+
+    Con M_l = max_{j<l} y_j el máximo acumulado antes de la capa l:
+
+        l_on = min{ l >= 1 : y_l <= (1 - drop) * M_l }      (inicio)
+        p    = argmax_{j < l_on} y_j                        (pico de referencia)
+        r    = min{ l > l_on : y_l > y_p }                  (la curva supera el pico: fin)
+        m    = argmin_{l_on <= l < r} y_l                   (suelo del episodio)
+
+    Si no hay inicio, el episodio va del máximo global p = argmax y a su mínimo posterior.
+    En empates se toma la primera aparición. Todos los valores entre p y m quedan en
+    [y_m, y_p], así que la concentración está en [0, 1].
+    """
+    _check_fraction("drop", drop, include_one=False)
+    if y.max() <= 0:
+        raise ValueError("el máximo de la curva debe ser positivo")
+    running = np.maximum.accumulate(y)
+    below = np.flatnonzero(y[1:] <= (1.0 - drop) * running[:-1]) + 1
+    if below.size == 0:
+        peak = int(np.argmax(y))
+        return peak, None, peak + int(np.argmin(y[peak:]))
+    onset = int(below[0])
+    peak = int(np.argmax(y[:onset]))
+    above = np.flatnonzero(y[onset:] > y[peak])
+    end = onset + int(above[0]) if above.size else y.size
+    return peak, onset, onset + int(np.argmin(y[onset:end]))
+
+
 def collapse_onset(
     values: ArrayLike, layers: ArrayLike | None = None, drop: float = 0.1,
 ) -> int | None:
-    """Inicio de la caída de una curva positiva tras su máximo.
+    """Inicio del primer episodio de caída de una curva positiva.
 
-        l* = argmax_l y_l                                   (primera aparición)
-        l_on = min{ l > l* : y_l <= (1 - drop) * y_{l*} }
+        M_l  = max_{j<l} y_j                                (máximo acumulado)
+        l_on = min{ l >= 1 : y_l <= (1 - drop) * M_l }
 
-    Devuelve ``None`` si la curva nunca cae por debajo del umbral. ``l_on`` es la primera
-    capa cuya salida ya muestra la caída; el bloque responsable es la transición
-    l_on - 1 -> l_on. Al buscar solo después del pico, una subida inicial no cuenta.
-    El criterio es multiplicativo, así que es el mismo en escala lineal y logarítmica.
+    Devuelve ``None`` si la curva nunca cae un ``drop`` por debajo de su máximo acumulado.
+    ``l_on`` es la primera capa cuya salida ya muestra la caída; el bloque responsable es la
+    transición l_on - 1 -> l_on. Al comparar con el máximo acumulado, una subida inicial no
+    cuenta como caída y se detecta un valle intermedio aunque la curva se recupere después
+    (y su máximo global quede al final). Si la curva sube hasta su máximo y luego cae, es la
+    primera caída tras ese máximo. El criterio es multiplicativo, así que es el mismo en
+    escala lineal y logarítmica.
     """
     y, idx = _curve(values, layers)
-    _check_fraction("drop", drop, include_one=False)
-    peak = int(np.argmax(y))
-    if y[peak] <= 0:
-        raise ValueError("el máximo de la curva debe ser positivo")
-    below = np.flatnonzero(y[peak + 1:] <= (1.0 - drop) * y[peak])
-    return int(idx[peak + 1 + below[0]]) if below.size else None
+    onset = _episode(y, drop)[1]
+    return None if onset is None else int(idx[onset])
 
 
 def drop_concentration(
-    values: ArrayLike, layers: ArrayLike | None = None, log: bool = False,
+    values: ArrayLike, layers: ArrayLike | None = None, drop: float = 0.1, log: bool = False,
 ) -> float:
-    """Fracción de la caída total tras el máximo que ocurre en un único bloque.
+    """Fracción de la caída del primer episodio que ocurre en un único bloque.
 
-        c = max_{l > l*} (y_{l-1} - y_l) / (y_{l*} - min_{l >= l*} y_l)   en [0, 1]
+        c = max_{p < l <= m} (y_{l-1} - y_l) / (y_p - y_m)   en [0, 1]
 
-    Es la máxima derivada discreta relativa a la caída total. Escalón: c = 1. Rampa lineal
-    de k capas: c = 1/k. Vale 0 si la curva no baja tras el máximo. Es invariante a
-    y -> a y + b (a > 0).
+    con p el pico de referencia y m el suelo del episodio (``_episode``). Es la máxima
+    derivada discreta relativa a la caída total del episodio. Escalón: c = 1. Rampa lineal
+    de k capas: c = 1/k. Vale 0 si la curva no baja. Es invariante a y -> a y (a > 0) y, si
+    el episodio no cambia (p. ej., en una curva decreciente), también a y -> a y + b.
 
-    Con ``log=True`` se aplica a log y_l (requiere y > 0): un decaimiento exponencial
-    y_l = q^l (l = 0..k), el desvanecimiento gradual canónico, da entonces c = 1/k, mientras
-    que en escala lineal concentra la caída en el primer bloque: c = (1 - q) / (1 - q^k).
+    Con ``log=True`` se aplica a log y_l (requiere y > 0; el episodio es el mismo porque el
+    logaritmo es creciente): un decaimiento exponencial y_l = q^l (l = 0..k), el
+    desvanecimiento gradual canónico, da entonces c = 1/k, mientras que en escala lineal
+    concentra la caída en el primer bloque: c = (1 - q) / (1 - q^k).
     """
     y, idx = _curve(values, layers)
-    return _largest_drop(y, idx, log)[0]
+    peak, _, floor = _episode(y, drop)
+    return _largest_drop(y, idx, peak, floor, log)[0]
 
 
-def _largest_drop(y: np.ndarray, idx: np.ndarray, log: bool) -> tuple[float, int | None]:
-    """Concentración c y capa de la mayor caída tras el máximo (``None`` si no baja).
+def _largest_drop(
+    y: np.ndarray, idx: np.ndarray, peak: int, floor: int, log: bool,
+) -> tuple[float, int | None]:
+    """Concentración c y capa de la mayor caída del episodio (``None`` si no baja).
 
-        l_max = argmax_{l > l*} (y_{l-1} - y_l)      (en empate, la capa menos profunda)
+        l_max = argmax_{p < l <= m} (y_{l-1} - y_l)      (en empate, la capa menos profunda)
     """
     if log:
         if np.any(y <= 0):
             raise ValueError("la escala logarítmica requiere valores positivos")
         y = np.log(y)
-    peak = int(np.argmax(y))
-    tail = y[peak:]
-    total = tail[0] - tail.min()
+    segment = y[peak:floor + 1]
+    total = segment[0] - segment[-1]
     if total <= 0:
         return 0.0, None
-    steps = tail[:-1] - tail[1:]
+    steps = segment[:-1] - segment[1:]
     largest = int(np.argmax(steps))
     return float(steps[largest] / total), int(idx[peak + 1 + largest])
 
@@ -171,35 +204,41 @@ def collapse_profile(
     abrupt_threshold: float = 0.5,
     log: bool = False,
 ) -> CollapseProfile:
-    """Pico, inicio de la caída, mayor caída, concentración y tipo de caída de una curva.
+    """Primer episodio de caída de una curva: pico, inicio, mayor caída, concentración,
+    recuperación y tipo.
 
-    Combina ``collapse_onset`` (umbral ``drop`` relativo al pico) y ``drop_concentration``
-    (escala logarítmica si ``log``):
+    Combina ``collapse_onset`` (umbral ``drop`` relativo al máximo acumulado) y
+    ``drop_concentration`` (escala logarítmica si ``log``):
 
         kind = "none"     si l_on no existe
                "abrupt"   si c >= abrupt_threshold
                "gradual"  en otro caso
 
     Con ``abrupt_threshold = 0.5`` una caída es abrupta si al menos la mitad de la caída
-    total ocurre en un solo bloque; una rampa lineal de k >= 3 capas es gradual. La
-    concentración se devuelve aunque ``kind`` sea ``"none"``.
+    del episodio ocurre en un solo bloque; una rampa lineal de k >= 3 capas es gradual. La
+    concentración se devuelve aunque ``kind`` sea ``"none"`` (caída tras el máximo global).
 
-    ``max_drop_layer`` = argmax_{l > l*} (y_{l-1} - y_l) (en la escala elegida) es la capa
-    donde ocurre la caída que decide la concentración. Puede no coincidir con ``onset_layer``:
-    una curva puede empezar a bajar poco a poco y desplomarse más tarde.
+    - ``peak_layer``: pico de referencia p del episodio (el máximo global si no hay inicio).
+    - ``max_drop_layer`` = argmax_{p < l <= m} (y_{l-1} - y_l) (en la escala elegida): capa
+      donde ocurre la caída que decide la concentración. Puede no coincidir con
+      ``onset_layer``: una curva puede empezar a bajar poco a poco y desplomarse más tarde.
+    - ``recovery`` = y_L / y_p (siempre en escala lineal): valor de la última capa relativo
+      al pico. Si es >= 1 - drop, la caída fue un valle transitorio (compresión en capas
+      intermedias que no persiste hasta la salida); si es pequeño, el colapso persiste.
     """
     y, idx = _curve(values, layers)
     _check_fraction("abrupt_threshold", abrupt_threshold, include_one=True)
-    onset = collapse_onset(y, idx, drop)
-    concentration, max_drop_layer = _largest_drop(y, idx, log)
+    peak, onset, floor = _episode(y, drop)
+    concentration, max_drop_layer = _largest_drop(y, idx, peak, floor, log)
     if onset is None:
         kind = "none"
     else:
         kind = "abrupt" if concentration >= abrupt_threshold else "gradual"
     return CollapseProfile(
-        peak_layer=int(idx[np.argmax(y)]),
-        onset_layer=onset,
+        peak_layer=int(idx[peak]),
+        onset_layer=None if onset is None else int(idx[onset]),
         max_drop_layer=max_drop_layer,
         concentration=concentration,
+        recovery=float(y[-1] / y[peak]),
         kind=kind,
     )

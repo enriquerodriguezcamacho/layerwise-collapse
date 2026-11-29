@@ -73,6 +73,7 @@ def test_cli_builds_summary_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert ramp["rank_concentration"] == pytest.approx(0.25)
     assert ramp["rank_onset_depth"] == pytest.approx(2 / 6)
     assert solo["rank_kind"] == "none" and pd.isna(solo["rank_onset_layer"])
+    assert (step["rank_recovery"], solo["rank_recovery"]) == (pytest.approx(0.2), pytest.approx(1.0))
 
     assert (step["grad_q_peak_layer"], step["grad_q_onset_layer"], step["grad_q_kind"]) == (1, 4, "abrupt")
     assert (step["grad_k_peak_layer"], step["grad_k_kind"]) == (6, "none")
