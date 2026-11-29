@@ -5,10 +5,11 @@ tokens los textos de entrenamiento y validación (``training.data``) y entrena c
 ``layercollapse.train.train``. Las métricas por capa se calculan sobre los prompts fijos de
 la sección ``data`` (los mismos que usa ``extract_metrics``). Escribe en ``output.dir``:
 
-- ``train_log.csv``: step, lr, loss, grad_norm
+- ``train_log.csv``: step, lr, loss, grad_norm y, con ``training.entropy_regularization``,
+  reg_entropy (suma de entropías de las capas regularizadas; ``loss`` es solo loss_LM)
 - ``eval.csv``: step, eval_loss, perplexity y, si se activa la parada temprana,
   entropía media del cuello de botella, cumplimiento del límite de perplejidad,
-  mejor paso, contador de paciencia y motivo de parada
+  mejor paso, contador de paciencia y motivo de parada; con regularización, reg_layers
 - ``layer_metrics.csv``: step, layer, depth, métricas...
 
 y los checkpoints en ``training.checkpoint_dir/step<N>/``.
@@ -29,6 +30,7 @@ import torch
 from layercollapse.config import load_config
 from layercollapse.data import load_prompts
 from layercollapse.models import load_model
+from layercollapse.regularization import EntropyRegConfig
 from layercollapse.train import EarlyStoppingConfig, TrainConfig, TrainResult, pack_texts, train
 
 CSV_NAMES = {"log": "train_log.csv", "eval": "eval.csv", "layers": "layer_metrics.csv"}
@@ -42,6 +44,8 @@ def train_config(cfg: dict[str, Any]) -> TrainConfig:
     kwargs.setdefault("seed", cfg.get("runtime", {}).get("seed", 0))
     if t.get("early_stopping") is not None:
         kwargs["early_stopping"] = EarlyStoppingConfig(**t["early_stopping"])
+    if t.get("entropy_regularization") is not None:
+        kwargs["entropy_regularization"] = EntropyRegConfig.from_dict(t["entropy_regularization"])
     return TrainConfig(**kwargs)
 
 

@@ -42,6 +42,7 @@ training:
   #   max_perplexity: 50.0         # Límite absoluto para optar a mejor checkpoint.
   #   patience: 3                  # Evaluaciones consecutivas sin un nuevo máximo admisible.
   #   entropy_threshold: 0.5       # Opcional. Para si la entropía media cae por debajo.
+  entropy_regularization: null     # Regularizador de entropía (ver train_entropy_reg.yaml).
   checkpoint_dir: checkpoints/train_baseline/pythia-70m
 
 output:
