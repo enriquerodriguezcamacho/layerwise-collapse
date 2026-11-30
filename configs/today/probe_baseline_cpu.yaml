@@ -1,0 +1,6 @@
+# Probing en SST-2 del checkpoint de baseline (versión reducida en CPU). Misma partición que #42.
+extends: ../preliminary/pythia-70m-probe.yaml
+model:
+  name: checkpoints/today/train_baseline_cpu/step300
+output:
+  dir: results/today/train_baseline_cpu/probe
