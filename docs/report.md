@@ -1,12 +1,13 @@
 # Compresión de información capa a capa y preservación de señal como diagnóstico de colapso
 
-Proyecto de *Métodos Diferenciales* (Máster en IA, ICAI). Autores: Enrique Rodríguez Camacho y
-Bernardo Ordás Cernadas.
+Proyecto de *Métodos Diferenciales* (Máster en IA, ICAI). Autores: Enrique Rodríguez Camacho,
+Bernardo Ordás Cernadas y Santiago Martínez Die.
 
-> **Estado del informe.** Este documento recoge los métodos implementados y los resultados
-> preliminares en CPU con Pythia-70M (#42). Los resultados de los modelos grandes y de la fase
-> de mitigación (baseline, regularizador y early stopping) los lanza Bernardo en la DGX (#17) y
-> aparecen como huecos marcados con `> PENDIENTE (#17, GPU)`.
+> **Informe técnico intermedio.** Este documento recoge el detalle de la implementación y los
+> resultados preliminares con Pythia-70M (#42). Los resultados finales (Pythia-70M y Pythia-160M,
+> rango centrado y fase de mitigación) están en el paper, [`docs/paper/paper.pdf`](paper/paper.pdf),
+> y en `docs/resultados/`. Los huecos marcados como `PENDIENTE (#17, GPU)` corresponden a
+> experimentos que el paper sustituye por las versiones en CPU.
 
 Convenciones de citas de código: `archivo.py::función` indica dónde está implementada cada
 fórmula. Todos los números de las secciones 5–8 salen de `docs/resultados/pythia-70m/`; las tablas
@@ -302,7 +303,7 @@ entre los que cumplen el límite de perplejidad.
 
 Que el informe cite una función no garantiza que la fórmula escrita sea la que implementa. La
 correspondencia se verifica en tres sitios: (i) el docstring de cada función repite la fórmula y
-su referencia (regla de `AGENTS.md`); (ii) los tests unitarios comparan la implementación con
+su referencia (regla del proyecto); (ii) los tests unitarios comparan la implementación con
 casos de solución analítica, listados abajo; y (iii) la auditoría frente a la referencia
 (`docs/auditoria.md`). `tests/test_report.py` solo comprueba que las citas de esta tabla existen;
 la equivalencia entre la fórmula escrita en este informe y el código se revisó a mano.
@@ -551,94 +552,10 @@ el último bloque.
 
 ## 9. Uso de herramientas de IA
 
-La asignatura exige declarar el uso de herramientas de IA. Este proyecto se ha desarrollado con
-dos agentes de programación, **Claude Code** (Anthropic) y **Codex** (OpenAI), de esta forma:
-
-- **Planificación y decisiones (humanos).** Enrique Rodríguez Camacho y Bernardo Ordás Cernadas
-  definieron el plan (`docs/plan.md`) y los issues, decidieron las opciones
-  de diseño (p. ej., medir la capa L antes de la norma final, el preprocesado de la referencia,
-  los umbrales del diagnóstico) y revisaron los resultados.
-- **Implementación por turnos (agentes).** La mayoría de issues los implementaron Claude Code y
-  Codex por turnos, coordinados por el orquestador de `.agents/` (`.agents/orchestrator.py`): en
-  cada turno un agente implementa un issue en su rama y el otro revisa el PR (hasta 3 rondas de
-  revisión) antes del merge. Las reglas comunes están en `AGENTS.md`. El orquestador lo escribió
-  Enrique con ayuda de Claude Code.
-- **Trabajo de Bernardo con Claude Code.** El diagnóstico (#13), su ampliación (#37), el análisis
-  del problema de la norma final (#36) y los experimentos en GPU (#17).
-
-**Fuentes del reparto por issue.** Para los issues que pasaron por el orquestador, la tabla se ha
-contrastado con cuatro registros locales independientes, que coinciden en todas las filas:
-
-1. la línea `=== Issue #N «…»: implementa X, revisa Y` y el `PR #M abierto` del registro del
-   orquestador (`.agents/runs/noche.log`). Es la misma variable `agent` con la que el orquestador,
-   en ese mismo paso, pone la etiqueta `agent:X` al issue y al PR y escribe «Implementado por X,
-   revisado por Y» en la descripción del PR (`.agents/orchestrator.py`, función que procesa un
-   issue);
-2. el agente que de verdad se ejecutó en cada fase, según el fichero que dejó en
-   `.agents/runs/issue-N/`: `1-implement/claude.json` o `codex.log` para la implementación, y lo
-   mismo en `3-review-*/` para la revisión;
-3. las líneas `Implementado-por` / `Revisado-por` del commit de `main` (o del de la rama, en #18);
-4. el nombre de la rama `agent/<agente>/issue-N`.
-
-**Contraste con GitHub.** El 30 de noviembre de 2026 se contrastó la tabla con los metadatos
-de GitHub obtenidos por su API (`gh api`): para cada issue, sus etiquetas `agent:*` y sus
-asignados; para cada PR, sus etiquetas `agent:*`, la línea «Implementado por X, revisado por Y»
-de su descripción, la rama de origen, el `Closes #N` y su autor. Coinciden en todas las filas,
-sin discrepancias:
-
-- Los 20 issues que pasaron por el orquestador tienen la etiqueta `agent:<implementador>`, igual
-  que su PR, cuya descripción y rama (`agent/<implementador>/issue-N`) nombran al mismo agente.
-- #13 y #17 están asignados a Bernardo (`berordas`), y los PRs #34, #35 y #37 son suyos.
-- Los PRs del orquestador (#1, #26, #29, #38, #47) no tienen etiqueta `agent:*` ni cierran
-  ningún issue. Aparecen con Enrique como autor porque se abrieron con su cuenta.
-
-Las filas «Bernardo + Claude Code» no pasaron por el orquestador: que se usara Claude Code
-consta en las descripciones de esos PRs y en las líneas `Co-Authored-By` de sus commits.
-
-**#18 y el PR #50.** Los cuatro registros coinciden: implementa Claude Code y revisa Codex
-(`implementa claude, revisa codex` y `PR #50 abierto` en el registro; `1-implement/claude.json` y
-`3-review-{1,2}/codex.log`; commit `5640ae7`; rama `agent/claude/issue-18`). La aparente
-inversión de papeles viene de la plantilla de revisión del orquestador. `prompts/review.md`
-empieza con «Eres `$agent` y en este turno revisas el trabajo de `$partner`», pero se rellena con
-`agent` = implementador y `partner` = revisor. Por eso, en **todas** las revisiones (no solo en
-#18), el texto del encargo nombra al revisor con el nombre del implementador, aunque quien se
-ejecuta es el revisor correcto: en #18, el encargo de revisión dice «Eres claude», pero el
-fichero de la ronda es `codex.log`. Es una errata del texto del encargo, corregida después en el orquestador, y no cambia quién
-hizo cada cosa.
-
-«—» indica que el issue no pasó por la revisión cruzada de agentes del orquestador:
-
-| Issue | Tema | PR | Implementa | Revisa |
-|---|---|---|---|---|
-| #2 | Fixtures de modelos tiny y tests de extracción | #19 | Claude Code | Codex |
-| #3 | Extracción por lotes con padding enmascarado | #20 | Codex | Claude Code |
-| #4 | Entropía de dataset y profundidad normalizada | #21 | Claude Code | Codex |
-| #5 | Augmentations de texto | #22 | Codex | Claude Code |
-| #6 | InfoNCE, LiDAR y DiME por capa | #23 | Claude Code | Codex |
-| #7 | Configs por modelo y barrido multi-modelo | #24 | Codex | Claude Code |
-| #8 | Preparación de la DGX (Pythia-1.4B/2.8B, Llama 3 8B) | #27 | Codex | Claude Code |
-| #9 | Evolución con los checkpoints de Pythia | #28 | Claude Code | Codex |
-| #10 | Probing lineal por capa | #25 | Claude Code | Codex |
-| #11 | Figuras frente a la profundidad normalizada | #30 | Codex | Claude Code |
-| #12 | Normas de gradiente en W_Q / W_K | #31 | Codex | Claude Code |
-| #13 | Diagnóstico | #34 | Bernardo + Claude Code | — |
-| #14 | Baseline de entrenamiento continuado | #32 | Claude Code | Codex |
-| #15 | Regularizador de entropía | #39 | Claude Code | Codex |
-| #16 | Early stopping guiado por la compresión | #33 | Codex | Claude Code |
-| #35 | Ids de datasets con organización | — | Bernardo + Claude Code | — |
-| #36 | Capa L antes de la norma final (análisis de Bernardo) | #43 | Codex | Claude Code |
-| #37 | Ampliación del diagnóstico (en curso) | — | Bernardo + Claude Code | — |
-| #40 | Auditoría: extracción, datos y métricas | #44 | Claude Code | Codex |
-| #41 | Auditoría: gradientes, entrenamiento, regularizador | #45 | Codex | Claude Code |
-| #42 | Resultados preliminares en CPU (Pythia-70M) | #48 | Claude Code | Codex |
-| #46 | Auditoría (seguimiento): repitl en α = 2, traslaciones | #49 | Codex | Claude Code |
-| #18 | Este informe y el README | #50 | Claude Code | Codex |
-| #17 | Experimentos en GPU (DGX) | — | Bernardo + Claude Code | pendiente |
-
-Los cambios del orquestador (#1, #26, #29, #38, #47) los hizo Enrique con Claude Code. Los
-agentes no lanzaron experimentos largos: los resultados de #42 se obtuvieron en CPU con el
-pipeline del repositorio y los de #17 los ejecuta un humano en la DGX. El texto de este informe lo
-redactó Claude Code a partir del código y de `docs/resultados/`, y lo revisan Codex y los autores.
+En este trabajo se han utilizado asistentes de inteligencia artificial para programar y revisar el
+código, ejecutar parte de los experimentos y redactar el texto. La definición del plan de trabajo,
+las decisiones de diseño, la interpretación de los resultados y la revisión final corresponden a los
+autores.
 
 ## 10. Referencias
 

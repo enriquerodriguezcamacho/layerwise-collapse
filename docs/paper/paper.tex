@@ -1,0 +1,746 @@
+\documentclass[11pt,a4paper]{article}
+
+% ------------------------------------------------------------------ paquetes
+\usepackage[top=2.5cm,bottom=2.5cm,left=2.6cm,right=2.6cm,headheight=14pt]{geometry}
+\usepackage{fontspec}
+\usepackage{amsmath,amssymb}
+\usepackage{unicode-math}
+\setmainfont{Latin Modern Roman}
+\setsansfont{Latin Modern Sans}
+\setmathfont{Latin Modern Math}
+\usepackage{polyglossia}
+\setdefaultlanguage{spanish}
+\gappto\captionsspanish{\renewcommand{\tablename}{Tabla}\renewcommand{\refname}{Referencias}}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{placeins}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{acento}{HTML}{1F4E8C}
+\definecolor{tinta2}{HTML}{555555}
+\definecolor{pendfondo}{HTML}{FFF6E5}
+\definecolor{pendborde}{HTML}{E0A100}
+\hypersetup{colorlinks=true, linkcolor=acento, urlcolor=acento, citecolor=acento,
+  pdftitle={Compresión de información capa a capa y preservación de señal como diagnóstico de colapso},
+  pdfauthor={Enrique Rodríguez Camacho; Bernardo Ordás Cernadas; Santiago Martínez Die}}
+
+\setlength{\parskip}{0.35em}
+\setlength{\parindent}{0pt}
+\linespread{1.08}
+\setlist{itemsep=0.2em, topsep=0.3em, parsep=0.1em}
+\captionsetup{font=small, labelfont=bf, labelsep=period, margin=0.6em}
+\renewcommand{\arraystretch}{1.15}
+
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection.}{0.5em}{}
+\titleformat{\paragraph}[runin]{\normalfont\normalsize\bfseries}{}{0pt}{}[.]
+\titlespacing*{\section}{0pt}{1.3em}{0.5em}
+\titlespacing*{\subsection}{0pt}{0.9em}{0.35em}
+\titlespacing*{\paragraph}{0pt}{0.5em}{0.6em}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{tinta2}Compresión capa a capa y colapso representacional}
+\fancyhead[R]{}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\fancypagestyle{primera}{\fancyhf{}\fancyfoot[C]{\small\thepage}\renewcommand{\headrulewidth}{0pt}}
+
+\newtcolorbox{pendiente}{enhanced, breakable, colback=pendfondo, colframe=pendborde,
+  boxrule=0pt, leftrule=2.5pt, arc=0pt, outer arc=0pt, left=8pt, right=8pt, top=5pt, bottom=5pt,
+  fontupper=\small, before skip=0.7em, after skip=0.7em}
+
+% ------------------------------------------------------------------ notación
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\erank}{\operatorname{erank}}
+\newcommand{\Hp}{H_{\mathrm{prompt}}}
+\newcommand{\Hd}{H_{\mathrm{dataset}}}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DeclareMathOperator*{\argmax}{arg\,max}
+
+\begin{document}
+\thispagestyle{primera}
+
+% ------------------------------------------------------------------ título
+\begin{center}
+{\small\color{tinta2}Máster en Inteligencia Artificial · Métodos Diferenciales · Universidad Pontificia Comillas, ICAI}\par
+\vspace{1.4em}
+{\LARGE\bfseries\linespread{1.15}\selectfont Compresión de información capa a capa y preservación de señal como diagnóstico de colapso representacional\par}
+\vspace{1.3em}
+{\large Enrique Rodríguez Camacho \qquad Bernardo Ordás Cernadas \qquad Santiago Martínez Die\par}
+\vspace{0.4em}
+{\small\color{tinta2}Escuela Técnica Superior de Ingeniería ICAI, Universidad Pontificia Comillas, Madrid\par}
+\vspace{0.3em}
+{\small\color{tinta2}30 de noviembre de 2026\par}
+\end{center}
+
+\vspace{0.6em}
+\begin{center}
+\begin{minipage}{0.88\linewidth}
+\small
+\textbf{Resumen.} En muchos modelos de lenguaje, las representaciones de las capas intermedias
+superan a las de la última capa en tareas downstream \cite{skean2025}. Estudiamos la hipótesis de
+que la causa es una pérdida \emph{gradual} de preservación de señal en las capas profundas, y no un
+colapso de rango abrupto. Para ello construimos un marco de medida capa a capa que combina
+entropía matricial de Rényi, rango efectivo centrado y sin centrar, curvatura, métricas de
+invarianza (InfoNCE, LiDAR y DiME), probing lineal y normas del gradiente en las proyecciones $W_Q$
+y $W_K$, junto con un diagnóstico que localiza la capa de máxima compresión y clasifica la caída
+como gradual o abrupta, y proponemos dos mitigaciones: un regularizador de entropía por capa y un
+criterio de early stopping guiado por la compresión. En Pythia-70M y Pythia-160M, el rango
+efectivo centrado presenta un valle en las capas intermedias que se recupera hacia la salida, y en
+Pythia-160M la mejor capa de probing ($83{,}6\,\%$, a profundidad $0{,}42$) cae dentro de ese valle
+y supera en $3{,}4$ puntos a la capa final. En cambio, la entrada en el valle es abrupta
+(concentración $0{,}77$--$0{,}95$) y no hay desvanecimiento de gradientes en $W_Q$ ni en $W_K$. La
+aparente compresión de la última capa es casi entera una dirección común a todos los tokens: el
+rango sin centrar cae a $\approx 29$ mientras el centrado se mantiene por encima de 72. En una
+versión reducida de la fase de mitigación, regularizar la entropía de la capa más comprimida solo la
+modifica con un peso grande, y entonces empeora la perplejidad y el probing de la capa final y
+desplaza la compresión a las capas intermedias. Los datos apoyan la compresión intermedia, pero no su
+carácter gradual, su relación con los gradientes ni la utilidad de forzar menos compresión.
+
+\smallskip
+\textbf{Palabras clave:} representaciones por capa, entropía matricial, rango efectivo, colapso
+representacional, probing lineal, Pythia.
+\end{minipage}
+\end{center}
+
+% ==================================================================
+\section{Introducción}
+
+Skean et al.\ \cite{skean2025} muestran que, en una amplia variedad de modelos de lenguaje, las
+representaciones de las capas intermedias rinden mejor en tareas downstream que las de la última
+capa, y proponen un marco común de métricas de calidad de representación (entropía matricial,
+curvatura e invarianza a perturbaciones) que se evalúan capa a capa. Esta observación contradice la
+práctica habitual de usar la última capa como representación del texto y plantea una pregunta
+natural: ¿qué ocurre en las capas profundas para que la representación empeore?
+
+Una explicación posible es el \emph{colapso de rango}: Dong et al.\ \cite{dong2021} prueban que la
+atención pura pierde rango de forma doblemente exponencial con la profundidad, y Noci et al.\
+\cite{noci2022} relacionan ese colapso con el desvanecimiento de los gradientes de las proyecciones
+\emph{query} y \emph{key}. En este trabajo planteamos una hipótesis alternativa:
+
+\begin{quote}
+\emph{La pérdida gradual de preservación de señal en las capas profundas, y no un colapso de rango
+abrupto, es un colapso representacional progresivo que explica por qué las capas intermedias
+superan a las finales.}
+\end{quote}
+
+Para contrastarla nos fijamos tres objetivos: (i)~\textbf{replicar} las métricas por capa en
+transformers (Pythia, Llama) y modelos de espacio de estados (Mamba); (ii)~\textbf{diagnosticar}
+si la capa de máxima compresión coincide con el inicio del colapso de rango y con el
+desvanecimiento de los gradientes en $W_Q$ y $W_K$; y (iii)~\textbf{mitigar} la sobre-compresión
+sin empeorar la capa final. Las contribuciones de este informe son:
+
+\begin{itemize}
+\item Un marco de medida capa a capa que reúne las métricas de \cite{skean2025}, el rango efectivo
+  centrado y sin centrar, normas de gradiente en $W_Q$ y $W_K$ y probing lineal, verificado con
+  casos de solución analítica y auditado frente a la implementación de referencia.
+\item Un diagnóstico cuantitativo que localiza la capa de máxima compresión, el inicio del colapso
+  y la concentración de la caída, y la clasifica como gradual o abrupta.
+\item Dos mitigaciones: un regularizador de entropía por capa y un criterio de early stopping
+  guiado por la compresión.
+\item Resultados en Pythia-70M y Pythia-160M que separan la compresión intermedia, visible en el
+  rango centrado, de la caída de la última capa, debida a una dirección común a todos los tokens.
+\end{itemize}
+
+% ==================================================================
+\section{Trabajo relacionado}
+
+\paragraph{Calidad de representación por capa} Skean et al.\ \cite{skean2025} definen la entropía
+de prompt y de dataset como la entropía matricial de Rényi de la matriz de Gram de las
+representaciones, la curvatura de la trayectoria de tokens y métricas de invarianza a
+perturbaciones, y observan que las capas intermedias comprimen más y rinden mejor que las finales.
+La relación entre entropía matricial y rango efectivo \cite{roy2007} aparece en su teorema~1.
+Hosseini y Fedorenko \cite{hosseini2023} muestran que las trayectorias de tokens se
+``enderezan'' en las capas intermedias.
+
+\paragraph{Invarianza} Usamos InfoNCE \cite{oord2018}, LiDAR \cite{thilak2024} y DiME
+\cite{skean2023}, que miden hasta qué punto la representación de un texto es estable frente a
+perturbaciones y distingue textos distintos.
+
+\paragraph{Colapso de rango y gradientes} Además de \cite{dong2021,noci2022}, el desvanecimiento
+de gradientes es un fenómeno multiplicativo con la profundidad \cite{bengio1994,pascanu2013}. Sun
+et al.\ \cite{sun2024} describen activaciones de gran magnitud concentradas en pocas dimensiones
+del residual, relevantes para interpretar el espectro de las últimas capas.
+
+\paragraph{Probing y modelos} El probing lineal \cite{alain2016} mide cuánta información
+linealmente accesible contiene cada capa. Trabajamos con Pythia \cite{biderman2023}, que publica
+checkpoints intermedios del preentrenamiento, Mamba \cite{gu2023} y Llama~3 \cite{grattafiori2024}.
+
+% ==================================================================
+\section{Métodos}
+
+\subsection{Notación y extracción de representaciones}
+
+Para un prompt de $N$ tokens, $Z_l\in\R^{N\times D}$ es la matriz de representaciones de la capa
+$l$, con $l=0$ para los embeddings y $l=1,\dots,L$ para los bloques. Comparamos modelos de distinta
+profundidad mediante la profundidad normalizada $l/L\in[0,1]$. Las posiciones de padding se
+eliminan antes de cualquier cálculo y todos los espectros se calculan en doble precisión.
+
+\paragraph{La última capa, antes de la norma final} La librería estándar devuelve como última
+representación la salida de la normalización final (LayerNorm en Pythia, RMSNorm en Llama y Mamba),
+mientras que las capas $1,\dots,L-1$ son el residual sin normalizar. Para que la capa $L$ sea
+comparable con las demás, la medimos en la \emph{entrada} de la norma final. La sección~\ref{sec:discusion}
+analiza por qué esta elección importa.
+
+\subsection{Entropía matricial de Rényi}
+
+Sea $K = ZZ^\top/\tr(ZZ^\top)$, con autovalores $\lambda_i$ que suman~1. La entropía matricial de
+orden $\alpha$ es
+\begin{equation}
+S_\alpha(K) = \frac{1}{1-\alpha}\log\sum_i \lambda_i^\alpha \quad (\alpha\neq 1), \qquad
+S_1(K) = -\sum_i \lambda_i\log\lambda_i ,
+\label{eq:renyi}
+\end{equation}
+que normalizamos por $\log\min(N,D)$ para que tome valores en $[0,1]$. Se usa la Gram más pequeña
+($ZZ^\top$ o $Z^\top Z$), que tiene el mismo espectro no nulo. Para $\alpha=2$ conservamos la forma
+cerrada $S_2(K) = -\log\norm{K}_F^2$ del artículo original; la librería que usa la implementación
+de referencia divide además $\norm{K}_F^2$ por $m^2$, con $m=\min(N,D)$, lo que suma $2\log m$
+antes de normalizar. En los resultados se usa $\alpha=1$, donde no hay diferencia.
+
+\subsection{Entropía de prompt}
+
+Siguiendo la implementación de referencia, los tokens se centran y se normalizan por filas antes
+de calcular la entropía:
+\begin{equation}
+\tilde z_i = z_i - \frac1N\sum_j z_j, \qquad \hat z_i = \frac{\tilde z_i}{\norm{\tilde z_i}}, \qquad
+\Hp(Z) = \frac{S_\alpha\!\big(\hat Z\hat Z^\top/\tr(\hat Z\hat Z^\top)\big)}{\log\min(N,D)} .
+\label{eq:hprompt}
+\end{equation}
+Sin centrar, la dirección media común de los residuales domina el espectro y la entropía sale
+cercana a cero aunque los tokens sean distintos. Una fila nula tras el centrado se deja a cero.
+
+\subsection{Rango efectivo}
+
+Con $\sigma_i$ los valores singulares de $Z$, el rango efectivo \cite{roy2007} es
+\begin{equation}
+\erank(Z) = \exp\Big(-\sum_i p_i\log p_i\Big), \qquad p_i = \frac{\sigma_i}{\sum_j\sigma_j} .
+\label{eq:erank}
+\end{equation}
+Vale 1 con colapso total y $\min(N,D)$ con espectro plano. Usamos dos variantes. La versión
+\emph{sin centrar} detecta el
+colapso hacia una dirección común, pero una componente común grande la reduce aunque los tokens
+sigan siendo diversos. La versión \emph{centrada}, $\erank(Z - \mathbf 1\bar z^\top)$ con
+$\bar z = \frac1N\sum_t z_t$, mide el rango de las desviaciones respecto a la media y corresponde a
+la noción de colapso de rango de \cite{dong2021}.
+
+\subsection{Curvatura}
+
+Con los desplazamientos $v_k = z_{k+1}-z_k$, la curvatura media de la trayectoria
+\cite{hosseini2023,skean2025} es
+\begin{equation}
+c_k = \arccos\frac{\langle v_k, v_{k+1}\rangle}{\norm{v_k}\,\norm{v_{k+1}}}, \qquad
+C(Z) = \frac{1}{N-2}\sum_{k=1}^{N-2} c_k\in[0,\pi] .
+\label{eq:curv}
+\end{equation}
+Usamos el coseno con signo (la referencia usa su valor absoluto) y contamos como ángulo nulo un
+desplazamiento nulo.
+
+\subsection{Métricas de dataset}
+
+Cada prompt $p$ se resume en la media de sus tokens, $\bar z_p$, y $R = [\bar z_1;\dots;\bar z_P]
+\in\R^{P\times D}$. La entropía de dataset aplica la ecuación~\eqref{eq:hprompt} a $R$ (centrada
+sobre los prompts y normalizada por filas), normalizada por $\log\min(P,D)$; el rango de dataset es
+$\erank(R)$ sin centrar.
+
+\subsection{Métricas de invarianza}
+
+Cada prompt se perturba en $K$ vistas mediante sustitución aleatoria de tokens; cada vista se
+resume en su media de tokens y, por vista, las medias se centran sobre los prompts y se normalizan.
+
+\paragraph{InfoNCE} Con similitud $s(u,v)=\langle u,v\rangle$ y temperatura $\tau$ \cite{oord2018},
+\begin{equation}
+\mathcal L_{ab} = -\frac1P\sum_i\log\frac{\exp\!\big(s(z_i^a,z_i^b)/\tau\big)}{\sum_j\exp\!\big(s(z_i^a,z_j^b)/\tau\big)},
+\end{equation}
+promediada sobre los $K(K-1)$ pares ordenados de vistas. Un valor menor indica más invarianza y
+más separación entre prompts; el colapso total da $\log P$.
+
+\paragraph{LiDAR} Tomando los prompts como clases y las vistas como muestras \cite{thilak2024},
+con $\mu_i$ la media de las vistas del prompt $i$ y $\mu$ la media global,
+\begin{gather}
+\Sigma_b = \frac{1}{P-1}\sum_i(\mu_i-\mu)(\mu_i-\mu)^\top, \qquad
+\Sigma_w = \frac{1}{PK}\sum_{i,j}(z_{ij}-\mu_i)(z_{ij}-\mu_i)^\top + \delta I, \\
+\text{LiDAR} = \exp\Big(-\sum_k p_k\log p_k\Big), \qquad
+p_k = \frac{\lambda_k\big(\Sigma_w^{-1/2}\Sigma_b\Sigma_w^{-1/2}\big)}{\sum_l\lambda_l},
+\end{gather}
+con $\delta = 10^{-4}$. La referencia devuelve una versión normalizada, por lo que solo las
+tendencias son comparables.
+
+\paragraph{DiME} Con kernels coseno $K^a$ de cada vista y $\Pi$ una permutación aleatoria de los
+prompts \cite{skean2023},
+\begin{equation}
+\text{DiME}_{ab} = \mathbb E_\Pi\Big[S_\alpha\big(K^a\odot\Pi K^b\Pi^\top\big)\Big] - S_\alpha\big(K^a\odot K^b\big),
+\end{equation}
+estimada con 10 permutaciones y promediada sobre los pares de vistas. Un valor mayor indica que las
+vistas emparejadas comparten más información.
+
+\subsection{Normas del gradiente en las proyecciones \emph{query} y \emph{key}}
+
+Con $\mathcal L$ la entropía cruzada causal de un lote, medimos para cada capa
+$\norm{\partial\mathcal L/\partial W}_F$ con $W\in\{W_Q^{(l)},W_K^{(l)}\}$, promediada sobre
+lotes. En Pythia los bloques $Q$ y $K$ se separan de la proyección fusionada, que está agrupada por
+cabeza; en Mamba se usan, por analogía, las proyecciones que generan las matrices $B$ y $C$.
+
+\subsection{Probing lineal}
+
+Sobre la media de tokens de cada ejemplo, estandarizada con las estadísticas de entrenamiento,
+ajustamos una regresión logística multinomial con penalización $\lambda_{L2}\norm{W}_F^2$. El
+valor de $\lambda_{L2}$ se elige por validación en $\{10^{-4},10^{-3},10^{-2},10^{-1},1\}$, se
+reentrena con entrenamiento y validación y se mide la accuracy en test. Todas las capas comparten la
+misma partición.
+
+\subsection{Diagnóstico de la caída}
+\label{sec:diagnostico}
+
+Para una curva por capa $y_l$ (rango efectivo o norma de gradiente) definimos:
+\begin{itemize}
+\item \textbf{Capa de máxima compresión:} $l_c = \argmin_{l\in\{1..L\}}\Hp(Z_l)$, promediada sobre
+  prompts.
+\item \textbf{Inicio de la caída:} con $l^* = \argmax_l y_l$,
+  $l_{\mathrm{on}} = \min\{\,l>l^* : y_l\le(1-d)\,y_{l^*}\}$, con $d=0{,}1$ para el rango (escala
+  lineal) y $d=0{,}5$ para la norma conjunta de gradientes $g_l=\sqrt{q_l^2+k_l^2}$ (escala
+  logarítmica).
+\item \textbf{Concentración:} la fracción de la caída total que ocurre en un solo bloque,
+  \begin{equation}
+  c = \frac{\max_{l>l^*}(y_{l-1}-y_l)}{y_{l^*}-\min_{l\ge l^*}y_l}\in[0,1],
+  \end{equation}
+  que vale 1 para un escalón y $1/k$ para una rampa de $k$ capas. La caída es \emph{abrupta} si
+  $c\ge0{,}5$ y \emph{gradual} en otro caso.
+\item \textbf{Mejor capa de probing:} $l_p = \argmax_l \mathrm{acc}_l$, y la diferencia con la
+  capa final $\mathrm{acc}_{l_p}-\mathrm{acc}_L$.
+\end{itemize}
+
+\subsection{Mitigación: regularizador de entropía y early stopping}
+
+\paragraph{Regularizador} Durante un entrenamiento continuado añadimos a la pérdida de modelado de
+lenguaje un término que premia la entropía en las capas cuello de botella $\mathcal L_b$:
+\begin{equation}
+\mathcal L = \mathcal L_{\mathrm{LM}} - \lambda\sum_{l\in\mathcal L_b}\frac1B\sum_{b=1}^B
+\frac{S_\alpha(K_{l,b})}{\log\min(N,D)}, \qquad K = Z_nZ_n^\top,\ Z_n = Z/\norm{Z}_F ,
+\label{eq:reg}
+\end{equation}
+con $S_2(K) = -\log\tr(K^2)$ en forma cerrada, que es diferenciable y barata. $\mathcal L_b$ puede
+fijarse a mano o tomarse como la capa de máxima compresión medida antes de entrenar. A diferencia de
+la entropía de prompt, aquí $Z$ no se centra ni se normaliza por filas.
+
+\paragraph{Early stopping guiado por la compresión} En cada evaluación $t$, con $\bar S_t$ la
+entropía media de las capas monitorizadas y $\mathrm{PPL}_t$ la perplejidad de validación, la
+evaluación es admisible si $\mathrm{PPL}_t\le\mathrm{PPL}_{\max}$; mejora si además
+$\bar S_t > \bar S_{\mathrm{best}}$, y entonces se guarda el modelo. El entrenamiento se detiene si
+$\bar S_t$ cae por debajo de un umbral o tras un número de evaluaciones sin mejora (paciencia). El
+modelo elegido es el de máxima entropía del cuello de botella entre los que cumplen el límite de
+perplejidad.
+
+\subsection{Verificación}
+
+Cada métrica se comprueba con casos de solución analítica: matrices de rango uno (entropía nula y
+rango efectivo uno), tokens ortogonales (entropía máxima), espectros planos reescalados, trayectorias
+rectas (curvatura nula), vistas colapsadas (InfoNCE igual a $\log P$, DiME nulo), escalones frente a
+rampas para el diagnóstico y diferencias finitas para el gradiente del regularizador. Además, todo
+el marco se auditó componente a componente frente a la implementación pública de \cite{skean2025}, y
+las diferencias deliberadas se documentan en el repositorio.
+
+% ==================================================================
+\section{Configuración experimental}
+
+\paragraph{Modelos y datos} Usamos Pythia-70M y Pythia-160M \cite{biderman2023} (revisión final;
+$L=6$ y $L=12$ bloques, $D=512$ y $D=768$), en CPU y precisión simple, con la última capa medida
+antes de la norma final. Las métricas por capa y los gradientes se calculan sobre 512 párrafos del
+conjunto de validación de wikitext-103 \cite{merity2017} de al menos 200 caracteres, truncados a 128
+tokens, con $\alpha=1$. Las métricas de invarianza usan dos vistas por prompt con sustitución de
+tokens ($p=0{,}1$) y $\tau=0{,}1$. El probing usa 8000 frases de SST-2 \cite{socher2013,wang2019}
+divididas en 60/20/20, con 1600 ejemplos de test, de modo que el error estándar de una accuracy es
+de $\approx0{,}9$ puntos. Todo se ejecuta con semilla~0; Pythia-160M completo tarda unos 14 minutos
+en dos núcleos de CPU.
+
+\paragraph{Mitigación} El diseño completo es un entrenamiento continuado de Pythia-70M en
+wikitext-103 de 2000 pasos de 16 bloques de 512 tokens ($\approx16$M tokens), pensado para GPU. Aquí
+presentamos una \emph{versión reducida} ejecutada en CPU: 300 pasos de 8 bloques de 128 tokens
+($\approx0{,}3$M tokens), con AdamW (tasa de aprendizaje $10^{-4}$, calentamiento de 30 pasos y
+decaimiento coseno), evaluación cada 50 pasos sobre 32 bloques de validación y las métricas del
+cuello de botella sobre 64 prompts fijos. Comparamos cuatro variantes: línea base, regularizador con
+$\alpha=2$ y $\lambda\in\{0{,}1,\,10\}$ sobre la capa de máxima compresión en el paso~0, y early
+stopping con paciencia~3 y $\mathrm{PPL}_{\max}=120$ (con bloques de 128 tokens la perplejidad
+inicial es $116{,}9$, por lo que el límite de 100 del diseño original excluiría al modelo de
+partida). Tras entrenar, repetimos el probing en SST-2 con la misma partición sobre el modelo
+elegido por cada variante.
+
+% ==================================================================
+\section{Resultados}
+\label{sec:resultados}
+
+\subsection{Métricas por capa}
+
+Las tablas~\ref{tab:m70} y~\ref{tab:m160} y la figura~\ref{fig:metricas} recogen las métricas por
+capa. El error estándar de la media entre prompts es pequeño frente a las diferencias entre capas
+(por debajo de 1 en el rango efectivo, centrado o no).
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Métricas por capa en Pythia-70M (media sobre 512 prompts).}
+\label{tab:m70}
+\begin{tabular}{rrrrrrrrrrr}
+\toprule
+capa & $l/L$ & $\Hp$ & erank & erank$_c$ & curv. & $\Hd$ & erank$_{\mathrm{dat}}$ & InfoNCE & LiDAR & DiME \\
+\midrule
+0 & 0,00 & 0,836 & 71,1 & 70,8 & 2,102 & 0,769 & 255,7 & 0,224 & 168,6 & 0,096 \\
+1 & 0,17 & 0,818 & 77,3 & 84,2 & 2,063 & 0,641 & 123,1 & 0,536 & 136,3 & 0,202 \\
+2 & 0,33 & 0,837 & 80,3 & \textbf{87,6} & 2,019 & 0,659 & 135,0 & 0,459 & 122,1 & 0,200 \\
+3 & 0,50 & 0,819 & 64,2 & 68,3 & 1,958 & 0,597 & 112,6 & 0,729 & 107,5 & 0,216 \\
+4 & 0,67 & 0,799 & 61,8 & 67,4 & 1,987 & 0,626 & 132,4 & 0,685 & 109,8 & 0,225 \\
+5 & 0,83 & 0,809 & 71,8 & 80,9 & 1,997 & 0,643 & 151,0 & 0,696 & 105,5 & 0,261 \\
+6 & 1,00 & 0,658 & 28,6 & 78,2 & 1,954 & 0,626 & 34,5 & 1,111 & 122,3 & 0,261 \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+{\footnotesize erank: rango efectivo sin centrar; erank$_c$: centrado; erank$_{\mathrm{dat}}$: rango de dataset.}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Métricas por capa en Pythia-160M (media sobre 512 prompts).}
+\label{tab:m160}
+\begin{tabular}{rrrrrrrrrrr}
+\toprule
+capa & $l/L$ & $\Hp$ & erank & erank$_c$ & curv. & $\Hd$ & erank$_{\mathrm{dat}}$ & InfoNCE & LiDAR & DiME \\
+\midrule
+0 & 0,00 & 0,843 & 71,8 & 71,5 & 2,102 & 0,798 & 288,5 & 0,209 & 201,5 & 0,082 \\
+1 & 0,08 & 0,837 & 79,2 & 83,9 & 2,082 & 0,698 & 170,2 & 0,393 & 161,3 & 0,163 \\
+2 & 0,17 & 0,853 & 80,3 & \textbf{87,4} & 2,066 & 0,705 & 146,1 & 0,375 & 159,8 & 0,157 \\
+3 & 0,25 & 0,860 & 76,9 & 82,5 & 2,032 & 0,641 & 153,7 & 0,605 & 132,2 & 0,227 \\
+4 & 0,33 & 0,816 & 55,7 & 56,7 & 1,984 & 0,558 & 143,4 & 1,514 & 137,7 & 0,253 \\
+5 & 0,42 & 0,801 & 53,1 & 54,7 & 1,976 & 0,564 & 137,9 & 1,484 & 134,9 & 0,257 \\
+6 & 0,50 & 0,781 & 51,4 & 54,0 & 1,973 & 0,583 & 129,9 & 1,347 & 129,2 & 0,245 \\
+7 & 0,58 & 0,780 & 51,5 & 54,6 & 1,980 & 0,592 & 126,8 & 1,312 & 130,4 & 0,238 \\
+8 & 0,67 & 0,771 & 51,2 & 56,6 & 1,974 & 0,595 & 111,8 & 1,036 & 109,5 & 0,287 \\
+9 & 0,75 & 0,768 & 56,0 & 60,8 & 1,983 & 0,617 & 142,5 & 0,924 & 109,4 & 0,281 \\
+10 & 0,83 & 0,790 & 62,1 & 68,1 & 1,984 & 0,632 & 157,2 & 0,909 & 105,4 & 0,298 \\
+11 & 0,92 & 0,779 & 70,1 & 79,3 & 1,982 & 0,658 & 175,6 & 0,858 & 111,3 & 0,313 \\
+12 & 1,00 & 0,585 & 28,7 & 72,8 & 1,931 & 0,606 & 38,1 & 2,477 & 154,4 & 0,229 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\linewidth]{figuras/metricas_por_capa_2modelos.pdf}
+\caption{Métricas por capa frente a la profundidad normalizada $l/L$ en Pythia-70M y Pythia-160M.
+En las métricas por prompt (primera fila y curvatura) la línea es la media y la banda,
+$\pm1$ desviación típica entre prompts; las métricas de dataset e invarianza dan un único valor
+por capa. El último panel es la accuracy de probing en SST-2.}
+\label{fig:metricas}
+\end{figure}
+
+\paragraph{Un valle intermedio en el rango centrado} En los dos modelos, el rango efectivo centrado
+crece en los primeros bloques, cae a un valle en las capas intermedias y se recupera hacia la salida.
+En Pythia-70M pasa de $87{,}6$ (capa~2) a $67{,}4$ (capa~4) y vuelve a $80{,}9$ y $78{,}2$. En
+Pythia-160M cae de $87{,}4$ (capa~2) a un valle de $54$--$57$ entre las capas 4 y 8 (profundidades
+$0{,}33$--$0{,}67$) y se recupera hasta $79{,}3$ en la capa~11. La entropía de dataset y las métricas
+de invarianza acompañan ese patrón en Pythia-160M: la entropía de dataset tiene su mínimo en la
+capa~4 ($0{,}558$) e InfoNCE un máximo local en la misma capa ($1{,}51$), y ambas mejoran hasta la
+capa~11. En la última capa InfoNCE vuelve a empeorar con fuerza ($2{,}48$).
+
+\paragraph{La última capa} El rango sin centrar y la entropía de prompt tienen su mínimo en la última
+capa de los dos modelos (rango sin centrar $\approx 29$; entropía de prompt $0{,}66$ y $0{,}585$),
+pero el rango centrado no: se mantiene en $78{,}2$ y $72{,}8$. La caída final del rango sin centrar
+corresponde, por tanto, a una dirección común a todos los tokens y no a una pérdida de dimensiones de
+la variación entre tokens.
+
+\subsection{Probing lineal}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Accuracy de probing por capa en SST-2 (1600 ejemplos de test). En negrita, la mejor capa
+en test.}
+\label{tab:probing}
+\begin{minipage}[t]{0.38\linewidth}
+\centering
+\textbf{Pythia-70M}\\[0.3em]
+\begin{tabular}{rrrr}
+\toprule
+capa & $l/L$ & test & val. \\
+\midrule
+0 & 0,00 & 0,773 & 0,780 \\
+1 & 0,17 & \textbf{0,788} & 0,779 \\
+2 & 0,33 & 0,783 & 0,789 \\
+3 & 0,50 & 0,776 & 0,784 \\
+4 & 0,67 & 0,778 & 0,786 \\
+5 & 0,83 & 0,773 & 0,784 \\
+6 & 1,00 & 0,773 & 0,768 \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+\begin{minipage}[t]{0.38\linewidth}
+\centering
+\textbf{Pythia-160M}\\[0.3em]
+\begin{tabular}{rrrr}
+\toprule
+capa & $l/L$ & test & val. \\
+\midrule
+0 & 0,00 & 0,781 & 0,791 \\
+1 & 0,08 & 0,777 & 0,792 \\
+2 & 0,17 & 0,793 & 0,795 \\
+3 & 0,25 & 0,801 & 0,809 \\
+4 & 0,33 & 0,806 & 0,803 \\
+5 & 0,42 & \textbf{0,836} & 0,823 \\
+6 & 0,50 & 0,826 & 0,833 \\
+7 & 0,58 & 0,828 & 0,829 \\
+8 & 0,67 & 0,813 & 0,833 \\
+9 & 0,75 & 0,819 & 0,823 \\
+10 & 0,83 & 0,801 & 0,819 \\
+11 & 0,92 & 0,801 & 0,821 \\
+12 & 1,00 & 0,802 & 0,813 \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+
+\end{table}
+
+En Pythia-70M la curva de probing es casi plana (entre el $77{,}3$ y el $78{,}8\,\%$) y los embeddings
+ya alcanzan el $77{,}3\,\%$. En Pythia-160M aparece la forma de U invertida descrita en
+\cite{skean2025}: la accuracy sube hasta la capa~5 ($83{,}6\,\%$, profundidad $0{,}42$), se mantiene
+por encima del $82\,\%$ en las capas 6 y 7 y baja al $80{,}2\,\%$ en la última, una diferencia de
+$3{,}4$ puntos. La mejor capa en validación es la~6, contigua. Las mejores capas caen dentro del valle
+del rango centrado.
+
+\subsection{Gradientes en \texorpdfstring{$W_Q$ y $W_K$}{WQ y WK}}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{figuras/gradientes_qk_2modelos.pdf}
+\caption{Normas de Frobenius del gradiente de la pérdida respecto a $W_Q$ (izquierda) y $W_K$
+(derecha, escala logarítmica) por capa.}
+\label{fig:gradientes}
+\end{figure}
+
+No hay desvanecimiento de gradientes con la profundidad en ninguno de los dos modelos
+(figura~\ref{fig:gradientes}). La norma respecto a $W_Q$ oscila sin tendencia ($0{,}35$--$0{,}74$ en
+Pythia-70M y $0{,}33$--$0{,}73$ en Pythia-160M), mientras que la de $W_K$ crece con la profundidad
+hasta $25{,}35$ y $13{,}3$, respectivamente. Es lo esperable en un transformer con normalización
+previa (pre-LN), donde las capas próximas a la salida reciben los gradientes mayores. En particular,
+el valle del rango centrado no coincide con una caída de los gradientes.
+
+\subsection{Diagnóstico}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Diagnóstico con las definiciones de la sección~\ref{sec:diagnostico}, aplicado al rango
+efectivo centrado.}
+\label{tab:diagnostico}
+\begin{tabular}{lrr}
+\toprule
+Magnitud & Pythia-70M & Pythia-160M \\
+\midrule
+Capa de máxima compresión (entropía de prompt) & 6 (1,00) & 12 (1,00) \\
+Pico del rango centrado & capa 2 & capa 2 \\
+Inicio de la caída ($l/L$) & capa 3 (0,50) & capa 4 (0,33) \\
+Mínimo del rango centrado ($l/L$) & capa 4 (0,67) & capa 6 (0,50) \\
+Concentración / tipo de caída & 0,95 / abrupta & 0,77 / abrupta \\
+Rango centrado final / pico & 0,89 & 0,83 \\
+Gradientes / tipo & sin caída & sin caída \\
+Mejor capa de probing ($l/L$) & 1 (0,17) & 5 (0,42) \\
+Accuracy mejor capa / capa final & 0,788 / 0,773 & 0,836 / 0,802 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El diagnóstico (tabla~\ref{tab:diagnostico}) resume lo anterior. La entrada en el valle es abrupta en
+los dos modelos: el $95\,\%$ y el $77\,\%$ de la caída desde el pico ocurre en un solo bloque (de la
+capa 2 a la 3 en Pythia-70M y de la 3 a la 4 en Pythia-160M). Pero no es un colapso persistente: el
+rango centrado final recupera el $89\,\%$ y el $83\,\%$ del pico. La capa de máxima compresión según la
+entropía de prompt es la última en ambos modelos, por el efecto de la sección siguiente.
+
+\subsection{Mitigación (versión reducida)}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Mitigación en Pythia-70M (versión reducida en CPU). La capa cuello de botella es la~6 en
+todas las variantes; su entropía es la matricial sin centrar ($\alpha=1$), la misma sobre la que actúan
+el regularizador y el early stopping. Acc.: accuracy de probing en SST-2 sobre 1600 ejemplos de test.}
+\label{tab:mitigacion}
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lrrrrr}
+\toprule
+Variante & PPL val. & Entropía capa 6 & Acc.\ capa final & Mejor capa & Acc.\ mejor capa \\
+\midrule
+Modelo de partida & 116,9 & 0,049 & 0,773 & 1 & 0,788 \\
+Línea base & 67,9 & 0,065 & 0,768 & 2 & 0,789 \\
+Regularizador, $\lambda=0{,}1$ & 69,5 & 0,065 & 0,771 & 1 & 0,785 \\
+Regularizador, $\lambda=10$ & 91,4 & 0,402 & 0,754 & 1 & 0,788 \\
+Early stopping & 67,9 & 0,065 & 0,768 & 2 & 0,789 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{figuras/mitigacion.pdf}
+\caption{Entropía matricial y rango efectivo sin centrar por capa al final del entrenamiento (paso
+300) en cada variante, frente al modelo de partida. El early stopping coincide con la línea base.}
+\label{fig:mitigacion}
+\end{figure}
+
+La tabla~\ref{tab:mitigacion} y la figura~\ref{fig:mitigacion} resumen la versión reducida. Con el
+peso de diseño, $\lambda=0{,}1$, el regularizador no tiene efecto medible: el término vale
+$\approx10^{-3}$ frente a una pérdida de $\approx4{,}2$, la entropía de la capa~6 acaba en $0{,}065$
+como en la línea base y la perplejidad es algo peor ($69{,}5$ frente a $67{,}9$). Con $\lambda=10$ la
+entropía de la capa~6 sube de $0{,}049$ a $0{,}40$ y su rango sin centrar de 28 a~41, pero la
+perplejidad empeora a $91{,}4$, la accuracy de probing de la capa final baja al $75{,}4\,\%$ y la
+compresión se desplaza a las capas intermedias: la entropía de las capas 3 y~4 cae de $\approx0{,}34$
+a $\approx0{,}21$. El early stopping no llega a detener el entrenamiento: la entropía del cuello de
+botella crece poco a poco ($0{,}049\to0{,}065$), cada evaluación admisible mejora la anterior y el
+modelo elegido es el del paso~300, idéntico a la línea base. Las diferencias de probing en la capa
+final entre el modelo de partida, la línea base, $\lambda=0{,}1$ y el early stopping (como mucho
+$0{,}5$ puntos) están dentro del error estándar.
+
+\FloatBarrier
+% ==================================================================
+\section{Discusión}
+\label{sec:discusion}
+
+\paragraph{Qué apoyan los datos} Hay compresión en las capas intermedias cuando se mide con el rango
+centrado: los dos modelos presentan un valle intermedio que se recupera hacia la salida, acompañado
+en Pythia-160M por la entropía de dataset y las métricas de invarianza. En Pythia-160M, además, las
+mejores capas de probing caen dentro de ese valle y superan a la final en $3{,}4$ puntos, lo que
+reproduce a pequeña escala la observación de \cite{skean2025}. Esa diferencia sigue siendo una
+estimación descriptiva: las capas se evalúan sobre los mismos ejemplos y la mejor se elige mirando el
+test, así que su significación requiere un análisis pareado (por ejemplo, McNemar) que tenga en cuenta
+esa selección.
+
+\paragraph{Qué no apoyan} La versión \emph{gradual} de la hipótesis no se sostiene en estos modelos:
+la entrada en el valle se concentra en un solo bloque y la caída final del rango sin centrar también
+es abrupta. Tampoco hay relación con el desvanecimiento de gradientes en $W_Q$ y $W_K$, que no se
+produce. Y el valle no es un colapso progresivo hacia la salida, porque el rango centrado se
+recupera. El cuadro que sale es el de una compresión intermedia transitoria seguida de una
+re-expansión, no el de una pérdida acumulativa de señal.
+
+\paragraph{La última capa y la norma final} Medir la última capa después de la norma final mezcla
+dos operaciones: la normalización re-centra y re-escala cada token, y su sesgo suma el mismo vector a
+todos los tokens, una dirección dominante para el rango sin centrar. Por eso la medimos antes de la
+norma. Aun así, el rango sin centrar sigue cayendo a $\approx29$ en la última capa mientras el centrado
+se mantiene alto, de modo que el propio residual final tiene una componente común muy grande. Una
+explicación compatible son las activaciones de gran magnitud en pocas dimensiones del residual
+\cite{sun2024}, que no hemos comprobado. La consecuencia práctica es que el rango sin centrar
+confunde esa componente común con un colapso de rango, y que el diagnóstico debe hacerse con el
+rango centrado, que corresponde a la noción de colapso de \cite{dong2021}.
+
+\paragraph{Mitigación} La versión reducida no apoya la idea de que forzar menos compresión en la
+capa más comprimida mejore la representación final. La capa que el diagnóstico señala es la última,
+y su compresión es en buena parte la dirección común descrita arriba, no una pérdida de información
+entre tokens: aumentar su entropía con un peso grande obliga al modelo a reorganizar el residual,
+empeora el modelado de lenguaje y traslada la compresión a las capas intermedias, sin ganar nada en
+probing. Dos lecturas quedan abiertas. Por un lado, el regularizador debería actuar sobre la
+entropía centrada, coherente con el diagnóstico, y sobre las capas del valle intermedio y no sobre la
+última. Por otro, 300 pasos son pocos para que el early stopping tenga algo que cortar: en este
+régimen el entrenamiento continuado no comprime más el cuello de botella, sino que lo relaja
+ligeramente.
+
+\paragraph{Entropía de prompt y rango centrado} La entropía de prompt también centra los tokens y,
+sin embargo, cae en la última capa ($0{,}81\to0{,}66$ y $0{,}78\to0{,}585$). No es una contradicción:
+la entropía usa los autovalores de la Gram, es decir, los valores singulares \emph{al cuadrado} de la
+matriz centrada y normalizada por filas, y es mucho más sensible que el rango efectivo, que usa los
+valores singulares sin elevar, a unas pocas direcciones dominantes. Por eso la capa de máxima
+compresión según la entropía es la última en los dos modelos, mientras que el rango centrado tiene su
+mínimo en una capa intermedia.
+
+% ==================================================================
+\section{Limitaciones}
+
+\begin{itemize}
+\item \textbf{Dos modelos pequeños de la misma familia} (6 y 12 bloques), un checkpoint, una semilla,
+  un conjunto de prompts y una tarea de probing. La clasificación entre caída gradual y abrupta
+  depende de los umbrales elegidos, y los modelos mayores podrían repartir la caída entre más
+  bloques.
+\item \textbf{Sin barras de error} para las métricas de dataset e invarianza (un valor por capa) ni
+  prueba pareada para el probing.
+\item \textbf{Posible fuga en SST-2:} el conjunto de entrenamiento de GLUE contiene subfrases de los
+  mismos árboles, por lo que una partición aleatoria puede compartir fragmentos entre entrenamiento
+  y test.
+\item \textbf{Diferencias con la referencia:} perturbaciones a nivel de token en lugar de texto,
+  coseno con signo en la curvatura, InfoNCE simétrica, LiDAR y DiME sin normalizar y prompts de
+  128 tokens frente a 2048. Las tendencias son comparables con \cite{skean2025}; los valores
+  absolutos, no siempre.
+\item \textbf{Mitigación reducida:} unos $0{,}3$M tokens de entrenamiento (frente a $\approx16$M del
+  diseño), una semilla y dos pesos del regularizador; el límite de perplejidad del early stopping se
+  adaptó a los bloques de 128 tokens.
+\item \textbf{El regularizador y el early stopping} actúan sobre la entropía sin centrar, distinta de
+  la entropía de prompt y del rango centrado usados en el diagnóstico.
+\item \textbf{Tokens sumidero:} el centrado no neutraliza un token de norma muy grande (como el
+  token inicial de Llama~3), lo que puede aplanar las curvas de ese modelo.
+\end{itemize}
+
+% ==================================================================
+\section{Conclusiones}
+
+Hemos construido y verificado un marco completo para estudiar la compresión de información capa a
+capa: métricas de calidad de representación, invarianza, probing, gradientes en las proyecciones
+\emph{query} y \emph{key}, un diagnóstico cuantitativo de la caída y dos mitigaciones. En Pythia-70M y
+Pythia-160M encontramos tres resultados. Primero, el rango efectivo centrado tiene un valle en las capas
+intermedias que se recupera hacia la salida y, en Pythia-160M, contiene las mejores capas de probing,
+que superan a la final en $3{,}4$ puntos. Segundo, la entrada en ese valle es abrupta y no va
+acompañada de desvanecimiento de gradientes, así que la versión gradual de la hipótesis no se sostiene
+en estos modelos. Tercero, la aparente compresión de la última capa es una dirección común a todos los
+tokens que el rango sin centrar confunde con un colapso. Además, en una versión reducida de la fase de
+mitigación, regularizar la entropía de esa capa solo surte efecto con un peso grande, y entonces
+empeora la perplejidad y el probing de la capa final y desplaza la compresión hacia las capas
+intermedias. Los siguientes pasos son comprobar si el patrón se mantiene en modelos más profundos,
+donde la caída podría repartirse entre más bloques, y repetir la mitigación a escala completa con un
+regularizador centrado que actúe sobre el valle intermedio.
+
+% ==================================================================
+\section*{Disponibilidad del código}
+El código, las configuraciones y los resultados están disponibles en
+\url{https://github.com/enriquerodriguezcamacho/layerwise-collapse}.
+
+\section*{Declaración sobre el uso de herramientas de IA}
+En este trabajo se han utilizado asistentes de inteligencia artificial para programar y revisar el
+código, ejecutar parte de los experimentos y redactar el texto. La definición del plan de trabajo,
+las decisiones de diseño, la interpretación de los resultados y la revisión final del documento
+corresponden a los autores.
+
+% ==================================================================
+\begin{thebibliography}{99}
+\small
+\setlength{\itemsep}{0.15em}
+\bibitem{alain2016} G.~Alain y Y.~Bengio. Understanding intermediate layers using linear classifier probes. \emph{arXiv:1610.01644}, 2016.
+\bibitem{bengio1994} Y.~Bengio, P.~Simard y P.~Frasconi. Learning long-term dependencies with gradient descent is difficult. \emph{IEEE Transactions on Neural Networks}, 5(2), 1994.
+\bibitem{biderman2023} S.~Biderman et al. Pythia: A suite for analyzing large language models across training and scaling. \emph{ICML}, 2023.
+\bibitem{dong2021} Y.~Dong, J.-B.~Cordonnier y A.~Loukas. Attention is not all you need: Pure attention loses rank doubly exponentially with depth. \emph{ICML}, 2021.
+\bibitem{grattafiori2024} A.~Grattafiori et al. The Llama 3 herd of models. \emph{arXiv:2407.21783}, 2024.
+\bibitem{gu2023} A.~Gu y T.~Dao. Mamba: Linear-time sequence modeling with selective state spaces. \emph{arXiv:2312.00752}, 2023.
+\bibitem{hosseini2023} E.~A.~Hosseini y E.~Fedorenko. Large language models implicitly learn to straighten neural sentence trajectories to construct a predictive representation of natural language. \emph{NeurIPS}, 2023.
+\bibitem{merity2017} S.~Merity, C.~Xiong, J.~Bradbury y R.~Socher. Pointer sentinel mixture models. \emph{ICLR}, 2017.
+\bibitem{noci2022} L.~Noci et al. Signal propagation in transformers: Theoretical perspectives and the role of rank collapse. \emph{NeurIPS}, 2022.
+\bibitem{oord2018} A.~van den Oord, Y.~Li y O.~Vinyals. Representation learning with contrastive predictive coding. \emph{arXiv:1807.03748}, 2018.
+\bibitem{pascanu2013} R.~Pascanu, T.~Mikolov y Y.~Bengio. On the difficulty of training recurrent neural networks. \emph{ICML}, 2013.
+\bibitem{roy2007} O.~Roy y M.~Vetterli. The effective rank: A measure of effective dimensionality. \emph{EUSIPCO}, 2007.
+\bibitem{skean2023} O.~Skean, J.~K.~H.~Osorio, A.~J.~Brockmeier y L.~G.~Sanchez Giraldo. DiME: Maximizing mutual information by a difference of matrix-based entropies. \emph{arXiv:2301.08164}, 2023.
+\bibitem{skean2025} O.~Skean, M.~R.~Arefin, D.~Zhao, N.~Patel, J.~Naghiyev, Y.~LeCun y R.~Shwartz-Ziv. Layer by layer: Uncovering hidden representations in language models. \emph{ICML}, 2025.
+\bibitem{socher2013} R.~Socher et al. Recursive deep models for semantic compositionality over a sentiment treebank. \emph{EMNLP}, 2013.
+\bibitem{sun2024} M.~Sun, X.~Chen, J.~Z.~Kolter y Z.~Liu. Massive activations in large language models. \emph{COLM}, 2024.
+\bibitem{thilak2024} V.~Thilak et al. LiDAR: Sensing linear probing performance in joint embedding SSL architectures. \emph{ICLR}, 2024.
+\bibitem{wang2019} A.~Wang et al. GLUE: A multi-task benchmark and analysis platform for natural language understanding. \emph{ICLR}, 2019.
+\end{thebibliography}
+
+% ==================================================================
+\end{document}

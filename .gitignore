@@ -30,6 +30,7 @@ logs/
 .vscode/
 .idea/
 
-# Orquestador de agentes (logs locales y señal de parada)
-.agents/runs/
-.agents/STOP
+
+docs/paper/*.aux
+docs/paper/*.log
+docs/paper/*.out
