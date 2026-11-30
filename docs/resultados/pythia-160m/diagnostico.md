@@ -1,6 +1,6 @@
 # Diagnóstico (`scripts/diagnose.py`)
 
-Fuente: `results/today/diagnosis-160m-effective_rank_centered/diagnosis.md`.
+Fuente: `results/cpu/diagnosis-160m-effective_rank_centered/diagnosis.md`.
 
 | | EleutherAI/pythia-160m |
 |---|---|

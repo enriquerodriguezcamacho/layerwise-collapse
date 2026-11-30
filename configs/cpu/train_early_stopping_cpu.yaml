@@ -21,6 +21,6 @@ training:
   eval_every: 50
   save_every: 50
   eval_batch_size: 8
-  checkpoint_dir: checkpoints/today/train_early_stopping_cpu
+  checkpoint_dir: checkpoints/cpu/train_early_stopping_cpu
 output:
-  dir: results/today/train_early_stopping_cpu
+  dir: results/cpu/train_early_stopping_cpu

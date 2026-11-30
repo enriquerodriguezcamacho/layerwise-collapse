@@ -16,7 +16,7 @@ plt.rcParams.update({"font.family": "serif", "font.serif": ["Latin Modern Roman"
     "axes.edgecolor": "#666666", "xtick.color": "#666666", "ytick.color": "#666666",
     "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True, "axes.grid.axis": "y",
     "grid.color": "#e6e6e6", "grid.linewidth": 0.6, "savefig.bbox": "tight", "savefig.pad_inches": 0.02})
-R = Path(sys.argv[1]) / "results/today"
+R = Path(sys.argv[1]) / "results/cpu"
 def ent(run, step):
     l = pd.read_csv(R / run / "layer_metrics.csv")
     return l[l.step == step].sort_values("layer")

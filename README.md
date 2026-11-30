@@ -132,7 +132,7 @@ python scripts/diagnose.py --sweep results/preliminary/sweep/metrics_all.csv \
 
 ```bash
 for v in baseline entropy_reg entropy_reg_l10 early_stopping; do
-  python scripts/train.py --config configs/today/train_${v}_cpu.yaml
+  python scripts/train.py --config configs/cpu/train_${v}_cpu.yaml
 done
 ```
 

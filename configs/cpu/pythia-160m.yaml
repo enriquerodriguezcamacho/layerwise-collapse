@@ -8,4 +8,4 @@ metrics:
 runtime:
   device: cpu
 output:
-  dir: results/today/pythia-160m
+  dir: results/cpu/pythia-160m

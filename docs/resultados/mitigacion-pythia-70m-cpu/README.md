@@ -14,18 +14,18 @@ Diferencias con el diseño original además del tamaño:
 
 ```bash
 for v in baseline entropy_reg entropy_reg_l10 early_stopping; do
-  python scripts/train.py --config configs/today/train_${v}_cpu.yaml
+  python scripts/train.py --config configs/cpu/train_${v}_cpu.yaml
 done
 # probing del checkpoint elegido (paso 300 en las cuatro variantes; ver eval.csv)
 for v in baseline entropy_reg entropy_reg_l10 early_stopping; do
-  python scripts/probe.py --config configs/today/probe_${v}_cpu.yaml
+  python scripts/probe.py --config configs/cpu/probe_${v}_cpu.yaml
 done
 python scripts/export_mitigation.py \
-  --variant "Línea base" results/today/train_baseline_cpu \
-  --variant "Regularizador (λ = 0,1)" results/today/train_entropy_reg_cpu \
-  --variant "Regularizador (λ = 10)" results/today/train_entropy_reg_l10_cpu \
-  --variant "Early stopping" results/today/train_early_stopping_cpu \
-  --reference results/today/ref_probe_70m.csv --output docs/resultados/mitigacion-pythia-70m-cpu
+  --variant "Línea base" results/cpu/train_baseline_cpu \
+  --variant "Regularizador (λ = 0,1)" results/cpu/train_entropy_reg_cpu \
+  --variant "Regularizador (λ = 10)" results/cpu/train_entropy_reg_l10_cpu \
+  --variant "Early stopping" results/cpu/train_early_stopping_cpu \
+  --reference results/cpu/ref_probe_70m.csv --output docs/resultados/mitigacion-pythia-70m-cpu
 ```
 
 `ref_probe_70m.csv` es la tabla de `docs/resultados/pythia-70m/probing_por_capa.md` (modelo sin

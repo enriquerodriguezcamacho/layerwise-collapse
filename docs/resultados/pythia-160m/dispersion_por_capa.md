@@ -1,6 +1,6 @@
 # Dispersión entre prompts de las métricas por prompt
 
-Fuente: `results/today/pythia-160m/metrics_per_prompt.csv`. `se` = `std / sqrt(num_prompts)`.
+Fuente: `results/cpu/pythia-160m/metrics_per_prompt.csv`. `se` = `std / sqrt(num_prompts)`.
 
 | layer | num_prompts | prompt_entropy_mean | prompt_entropy_std | prompt_entropy_se | effective_rank_mean | effective_rank_std | effective_rank_se | effective_rank_centered_mean | effective_rank_centered_std | effective_rank_centered_se | curvature_mean | curvature_std | curvature_se |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|

@@ -1,6 +1,6 @@
 # Normas de Frobenius del gradiente en W_Q y W_K por capa
 
-Fuente: `results/today/pythia-160m/qk_grads_per_layer.csv`.
+Fuente: `results/cpu/pythia-160m/qk_grads_per_layer.csv`.
 
 | layer | depth | q | k |
 |---|---|---|---|

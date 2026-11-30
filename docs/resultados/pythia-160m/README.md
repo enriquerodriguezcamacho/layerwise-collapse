@@ -6,18 +6,18 @@ Misma configuración que `docs/resultados/pythia-70m/` (512 párrafos de wikitex
 CPU (2 núcleos), semilla 0, 14 min 9 s en total.
 
 ```bash
-python scripts/sweep.py configs/today/pythia-160m.yaml --output results/today/sweep/metrics_160m.csv
-python scripts/probe.py --config configs/today/pythia-160m-probe.yaml
-python scripts/grad_norms.py --config configs/today/pythia-160m.yaml
-R=results/today/pythia-160m
+python scripts/sweep.py configs/cpu/pythia-160m.yaml --output results/cpu/sweep/metrics_160m.csv
+python scripts/probe.py --config configs/cpu/pythia-160m-probe.yaml
+python scripts/grad_norms.py --config configs/cpu/pythia-160m.yaml
+R=results/cpu/pythia-160m
 for col in effective_rank effective_rank_centered; do
   python scripts/diagnose.py --metrics EleutherAI/pythia-160m $R/metrics_per_layer.csv \
       --grads EleutherAI/pythia-160m $R/qk_grads_per_layer.csv \
       --probe EleutherAI/pythia-160m $R/probe/probe_per_layer.csv \
-      --rank-column $col --output results/today/diagnosis-160m-$col
+      --rank-column $col --output results/cpu/diagnosis-160m-$col
 done
 python scripts/export_results.py --run $R \
-    --diagnosis results/today/diagnosis-160m-effective_rank_centered/diagnosis.md \
+    --diagnosis results/cpu/diagnosis-160m-effective_rank_centered/diagnosis.md \
     --output docs/resultados/pythia-160m
 ```
 

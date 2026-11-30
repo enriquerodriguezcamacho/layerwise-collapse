@@ -1,6 +1,6 @@
 # Métricas por capa (media sobre prompts)
 
-Fuente: `results/today/pythia-70m-centrado/metrics_per_layer.csv`.
+Fuente: `results/cpu/pythia-70m-centrado/metrics_per_layer.csv`.
 
 | layer | depth | prompt_entropy | effective_rank | effective_rank_centered | curvature |
 |---|---|---|---|---|---|

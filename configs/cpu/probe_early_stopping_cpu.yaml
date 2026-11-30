@@ -1,6 +1,6 @@
 # Probing en SST-2 del checkpoint de early_stopping (versión reducida en CPU). Misma partición que #42.
 extends: ../preliminary/pythia-70m-probe.yaml
 model:
-  name: checkpoints/today/train_early_stopping_cpu/step300
+  name: checkpoints/cpu/train_early_stopping_cpu/step300
 output:
-  dir: results/today/train_early_stopping_cpu/probe
+  dir: results/cpu/train_early_stopping_cpu/probe

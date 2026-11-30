@@ -6,6 +6,6 @@ training:
     lambda: 10.0
     layers: auto
     alpha: 2
-  checkpoint_dir: checkpoints/today/train_entropy_reg_l10_cpu
+  checkpoint_dir: checkpoints/cpu/train_entropy_reg_l10_cpu
 output:
-  dir: results/today/train_entropy_reg_l10_cpu
+  dir: results/cpu/train_entropy_reg_l10_cpu

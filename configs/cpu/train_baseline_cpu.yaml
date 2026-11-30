@@ -1,6 +1,6 @@
-# Versión reducida en CPU de train_entropy_reg.yaml (mitigación, 30/11/2026): bloques de 128 tokens,
+# Versión reducida en CPU de train_baseline.yaml (mitigación, 30/11/2026): bloques de 128 tokens,
 # lotes de 8 sin acumulación y 300 pasos (~0,3M tokens frente a ~16M del diseño original).
-extends: ../train_entropy_reg.yaml
+extends: ../train_baseline.yaml
 runtime:
   device: cpu
 training:
@@ -17,6 +17,6 @@ training:
   eval_every: 50
   save_every: 50
   eval_batch_size: 8
-  checkpoint_dir: checkpoints/today/train_entropy_reg_cpu
+  checkpoint_dir: checkpoints/cpu/train_baseline_cpu
 output:
-  dir: results/today/train_entropy_reg_cpu
+  dir: results/cpu/train_baseline_cpu

@@ -3,4 +3,4 @@ extends: ../preliminary/pythia-70m.yaml
 metrics:
   compute: [prompt_entropy, effective_rank, effective_rank_centered, curvature]
 output:
-  dir: results/today/pythia-70m-centrado
+  dir: results/cpu/pythia-70m-centrado

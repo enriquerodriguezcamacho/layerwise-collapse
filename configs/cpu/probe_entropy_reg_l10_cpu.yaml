@@ -1,6 +1,6 @@
 # Probing en SST-2 del checkpoint de entropy_reg con lambda = 10 (versión reducida en CPU).
 extends: ../preliminary/pythia-70m-probe.yaml
 model:
-  name: checkpoints/today/train_entropy_reg_l10_cpu/step300
+  name: checkpoints/cpu/train_entropy_reg_l10_cpu/step300
 output:
-  dir: results/today/train_entropy_reg_l10_cpu/probe
+  dir: results/cpu/train_entropy_reg_l10_cpu/probe

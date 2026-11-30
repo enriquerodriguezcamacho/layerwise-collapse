@@ -15,7 +15,7 @@ Qué se comprueba y con qué fuerza:
    5, 6 y 8 debe aparecer en algún archivo de ``docs/resultados/``, pero **no** se comprueba que
    corresponda a la métrica ni a la capa que dice el texto, ni el redondeo. Quedan fuera del test
    los enteros (p. ej., «151», «capa 3»), los porcentajes y puntos de probing escritos como
-   enteros, y los huecos marcados como ``> PENDIENTE``. Esas cifras se revisan a mano.
+   enteros, y las notas en bloque de cita que remiten al paper. Esas cifras se revisan a mano.
 4. Las imágenes y enlaces relativos del informe existen.
 """
 
@@ -191,25 +191,25 @@ def test_diagnosis_table_matches_source(report):
 def test_result_numbers_in_prose_come_from_docs_resultados(report):
     """Comprobación débil: los decimales de la prosa aparecen en algún archivo de resultados.
 
-    Las tablas se excluyen (tienen su comprobación estricta) y también los huecos PENDIENTE.
+    Las tablas se excluyen (tienen su comprobación estricta) y también las notas que remiten al paper.
     """
     sources = " ".join(_normalize(p.read_text(encoding="utf-8")) for p in RESULTS.rglob("*.md"))
     sections = _sections(report)
     unknown = []
     for title in CHECKED_SECTIONS:
         body = next(text for name, text in sections.items() if title in name)
-        pending = False
+        note = False
         for line in body.splitlines():
-            # Un hueco PENDIENTE es un bloque de cita que puede ocupar varias líneas.
-            pending = line.startswith("> PENDIENTE") or (pending and line.startswith(">"))
-            if pending or line.startswith(("#", "|")):
+            # Una nota es un bloque de cita que puede ocupar varias líneas.
+            note = line.startswith("> **Nota.**") or (note and line.startswith(">"))
+            if note or line.startswith(("#", "|")):
                 continue
             unknown += [n for n in DECIMAL.findall(line) if _normalize(n) not in sources]
     assert not unknown, f"números que no salen de docs/resultados/: {sorted(set(unknown))}"
 
 
-def test_pending_gaps_are_marked(report):
-    assert report.count("> PENDIENTE (#17, GPU)") >= 3
+def test_no_pending_gaps_left(report):
+    assert "PENDIENTE" not in report
 
 
 def test_relative_links_exist(report):

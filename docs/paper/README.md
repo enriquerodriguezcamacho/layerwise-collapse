@@ -6,7 +6,7 @@ Regenerar las figuras y el PDF (XeLaTeX con Latin Modern y patrones de separaci�
 
 ```bash
 python docs/paper/figuras_resultados.py . docs/paper/figuras
-# La figura de mitigación necesita los layer_metrics.csv de results/today/ (no versionados):
+# La figura de mitigación necesita los layer_metrics.csv de results/cpu/ (no versionados):
 python docs/paper/figura_mitigacion.py . docs/paper/figuras/mitigacion.pdf
 cd docs/paper && xelatex paper.tex && xelatex paper.tex
 ```
