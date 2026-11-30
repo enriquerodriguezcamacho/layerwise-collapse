@@ -624,7 +624,9 @@ def process_issue(issue: dict, agent: str, cfg: dict, gh: GitHub, git: Git, ag: 
         diff = git.diff_vs_base()
         (rundir / f"3-review-{rnd}").mkdir(parents=True, exist_ok=True)
         (rundir / f"3-review-{rnd}" / "diff.patch").write_text(diff)
-        rv = ag.review(reviewer, render("review.md", **ctx, summary=summary, pr=pr, round=rnd,
+        # En la plantilla de revisión $agent es quien revisa y $partner quien implementó.
+        rv = ag.review(reviewer, render("review.md", **{**ctx, "agent": reviewer, "partner": agent},
+                                        summary=summary, pr=pr, round=rnd,
                                         diff_path=f".agents/runs/issue-{n}/3-review-{rnd}/diff.patch",
                                         diff_stat=git("diff", "--stat", f"{git.base}...HEAD")),
                        rundir / f"3-review-{rnd}")
