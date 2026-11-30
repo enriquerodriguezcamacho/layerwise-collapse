@@ -566,44 +566,65 @@ dos agentes de programación, **Claude Code** (Anthropic) y **Codex** (OpenAI), 
 - **Trabajo de Bernardo con Claude Code.** El diagnóstico (#13), su ampliación (#37), el análisis
   del problema de la norma final (#36) y los experimentos en GPU (#17).
 
-Reparto por issue, sacado **solo del historial git local**: las líneas `Implementado-por` /
-`Revisado-por` que el orquestador escribe en cada commit de `main` y los nombres de las ramas
-`agent/<agente>/issue-N` y `bernardo/*`. El orquestador también pone la etiqueta `agent:*` del
-implementador en el issue y en el PR (`.agents/orchestrator.py`), pero **las etiquetas, los
-asignados y los PRs de GitHub no se han contrastado** con esta tabla: no eran accesibles desde la
-sesión que redactó el informe. Quedan, por tanto, sin verificación externa todas las filas, y en
-especial las marcadas «Bernardo + Claude Code», que salen de los nombres de rama y de las líneas
-`Co-Authored-By`, no del orquestador. Para #18, el commit registra a Claude Code como
-implementador y a Codex como revisor, y así lo indican también las instrucciones de las rondas de
-revisión que recibió Claude Code; si el registro del PR #50 dijera otra cosa, prevalece el PR.
+**Fuentes del reparto por issue.** Para los issues que pasaron por el orquestador, la tabla se ha
+contrastado con cuatro registros locales independientes, que coinciden en todas las filas:
+
+1. la línea `=== Issue #N «…»: implementa X, revisa Y` y el `PR #M abierto` del registro del
+   orquestador (`.agents/runs/noche.log`). Es la misma variable `agent` con la que el orquestador,
+   en ese mismo paso, pone la etiqueta `agent:X` al issue y al PR y escribe «Implementado por X,
+   revisado por Y» en la descripción del PR (`.agents/orchestrator.py`, función que procesa un
+   issue);
+2. el agente que de verdad se ejecutó en cada fase, según el fichero que dejó en
+   `.agents/runs/issue-N/`: `1-implement/claude.json` o `codex.log` para la implementación, y lo
+   mismo en `3-review-*/` para la revisión;
+3. las líneas `Implementado-por` / `Revisado-por` del commit de `main` (o del de la rama, en #18);
+4. el nombre de la rama `agent/<agente>/issue-N`.
+
+**Lo que no se ha comprobado directamente** son las etiquetas, los asignados y los PRs en la web
+de GitHub: la sesión que redactó el informe no tenía acceso a la API de GitHub. La fuente 1 dice
+qué escribió el orquestador en GitHub, pero no descarta que alguien lo cambiara a mano después;
+esa comprobación final les queda a los autores. Las filas «Bernardo + Claude Code» no pasaron
+por el orquestador: salen de los nombres de rama `bernardo/*` y de las líneas `Co-Authored-By`.
+
+**#18 y el PR #50.** Los cuatro registros coinciden: implementa Claude Code y revisa Codex
+(`implementa claude, revisa codex` y `PR #50 abierto` en el registro; `1-implement/claude.json` y
+`3-review-{1,2}/codex.log`; commit `5640ae7`; rama `agent/claude/issue-18`). La aparente
+inversión de papeles viene de la plantilla de revisión del orquestador. `prompts/review.md`
+empieza con «Eres `$agent` y en este turno revisas el trabajo de `$partner`», pero se rellena con
+`agent` = implementador y `partner` = revisor. Por eso, en **todas** las revisiones (no solo en
+#18), el texto del encargo nombra al revisor con el nombre del implementador, aunque quien se
+ejecuta es el revisor correcto: en #18, el encargo de revisión dice «Eres claude», pero el
+fichero de la ronda es `codex.log`. Es una errata del texto del encargo y no cambia quién hizo
+cada cosa.
+
 «—» indica que el issue no pasó por la revisión cruzada de agentes del orquestador:
 
-| Issue | Tema | Implementa | Revisa |
-|---|---|---|---|
-| #2 | Fixtures de modelos tiny y tests de extracción | Claude Code | Codex |
-| #3 | Extracción por lotes con padding enmascarado | Codex | Claude Code |
-| #4 | Entropía de dataset y profundidad normalizada | Claude Code | Codex |
-| #5 | Augmentations de texto | Codex | Claude Code |
-| #6 | InfoNCE, LiDAR y DiME por capa | Claude Code | Codex |
-| #7 | Configs por modelo y barrido multi-modelo | Codex | Claude Code |
-| #8 | Preparación de la DGX (Pythia-1.4B/2.8B, Llama 3 8B) | Codex | Claude Code |
-| #9 | Evolución con los checkpoints de Pythia | Claude Code | Codex |
-| #10 | Probing lineal por capa | Claude Code | Codex |
-| #11 | Figuras frente a la profundidad normalizada | Codex | Claude Code |
-| #12 | Normas de gradiente en W_Q / W_K | Codex | Claude Code |
-| #13 | Diagnóstico (PR #34) | Bernardo + Claude Code | — |
-| #14 | Baseline de entrenamiento continuado | Claude Code | Codex |
-| #15 | Regularizador de entropía | Claude Code | Codex |
-| #16 | Early stopping guiado por la compresión | Codex | Claude Code |
-| #35 | Ids de datasets con organización | Bernardo + Claude Code | — |
-| #36 | Capa L antes de la norma final (análisis de Bernardo) | Codex | Claude Code |
-| #37 | Ampliación del diagnóstico (en curso) | Bernardo + Claude Code | — |
-| #40 | Auditoría: extracción, datos y métricas (PR #44) | Claude Code | Codex |
-| #41 | Auditoría: gradientes, entrenamiento, regularizador | Codex | Claude Code |
-| #42 | Resultados preliminares en CPU (Pythia-70M) | Claude Code | Codex |
-| #46 | Auditoría (seguimiento): repitl en α = 2, traslaciones | Codex | Claude Code |
-| #18 | Este informe y el README | Claude Code | Codex |
-| #17 | Experimentos en GPU (DGX) | Bernardo + Claude Code | pendiente |
+| Issue | Tema | PR | Implementa | Revisa |
+|---|---|---|---|---|
+| #2 | Fixtures de modelos tiny y tests de extracción | #19 | Claude Code | Codex |
+| #3 | Extracción por lotes con padding enmascarado | #20 | Codex | Claude Code |
+| #4 | Entropía de dataset y profundidad normalizada | #21 | Claude Code | Codex |
+| #5 | Augmentations de texto | #22 | Codex | Claude Code |
+| #6 | InfoNCE, LiDAR y DiME por capa | #23 | Claude Code | Codex |
+| #7 | Configs por modelo y barrido multi-modelo | #24 | Codex | Claude Code |
+| #8 | Preparación de la DGX (Pythia-1.4B/2.8B, Llama 3 8B) | #27 | Codex | Claude Code |
+| #9 | Evolución con los checkpoints de Pythia | #28 | Claude Code | Codex |
+| #10 | Probing lineal por capa | #25 | Claude Code | Codex |
+| #11 | Figuras frente a la profundidad normalizada | #30 | Codex | Claude Code |
+| #12 | Normas de gradiente en W_Q / W_K | #31 | Codex | Claude Code |
+| #13 | Diagnóstico | #34 | Bernardo + Claude Code | — |
+| #14 | Baseline de entrenamiento continuado | #32 | Claude Code | Codex |
+| #15 | Regularizador de entropía | #39 | Claude Code | Codex |
+| #16 | Early stopping guiado por la compresión | #33 | Codex | Claude Code |
+| #35 | Ids de datasets con organización | — | Bernardo + Claude Code | — |
+| #36 | Capa L antes de la norma final (análisis de Bernardo) | #43 | Codex | Claude Code |
+| #37 | Ampliación del diagnóstico (en curso) | — | Bernardo + Claude Code | — |
+| #40 | Auditoría: extracción, datos y métricas | #44 | Claude Code | Codex |
+| #41 | Auditoría: gradientes, entrenamiento, regularizador | #45 | Codex | Claude Code |
+| #42 | Resultados preliminares en CPU (Pythia-70M) | #48 | Claude Code | Codex |
+| #46 | Auditoría (seguimiento): repitl en α = 2, traslaciones | #49 | Codex | Claude Code |
+| #18 | Este informe y el README | #50 | Claude Code | Codex |
+| #17 | Experimentos en GPU (DGX) | — | Bernardo + Claude Code | pendiente |
 
 Los cambios del orquestador (#1, #26, #29, #38, #47) los hizo Enrique con Claude Code. Los
 agentes no lanzaron experimentos largos: los resultados de #42 se obtuvieron en CPU con el
