@@ -1,6 +1,6 @@
 # Diagnóstico (`scripts/diagnose.py`)
 
-Fuente: `results/today/diagnosis-70m-centered/diagnosis.md`.
+Fuente: `results/cpu/diagnosis-70m-centered/diagnosis.md`.
 
 | | EleutherAI/pythia-70m |
 |---|---|

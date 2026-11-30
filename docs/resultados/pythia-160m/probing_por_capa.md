@@ -1,6 +1,6 @@
 # Probing lineal por capa
 
-Fuente: `results/today/pythia-160m/probe/probe_per_layer.csv`.
+Fuente: `results/cpu/pythia-160m/probe/probe_per_layer.csv`.
 
 | layer | depth | accuracy | val_accuracy | l2 |
 |---|---|---|---|---|

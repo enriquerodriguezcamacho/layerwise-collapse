@@ -4,8 +4,8 @@ Lee, para cada variante, ``eval.csv``, ``layer_metrics.csv`` y ``probe/probe_per
 directorio ``output.dir`` de ``scripts/train.py`` y escribe ``resumen.md`` y ``evolucion.md``.
 
 Uso:
-    python scripts/export_mitigation.py --variant "Línea base" results/today/train_baseline_cpu \
-        --variant "Regularizador (λ=0,1)" results/today/train_entropy_reg_cpu \
+    python scripts/export_mitigation.py --variant "Línea base" results/cpu/train_baseline_cpu \
+        --variant "Regularizador (λ=0,1)" results/cpu/train_entropy_reg_cpu \
         --reference results/preliminary/pythia-70m/probe/probe_per_layer.csv \
         --output docs/resultados/mitigacion-pythia-70m-cpu
 """

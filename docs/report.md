@@ -6,8 +6,8 @@ Bernardo Ordás Cernadas y Santiago Martínez Die.
 > **Informe técnico intermedio.** Este documento recoge el detalle de la implementación y los
 > resultados preliminares con Pythia-70M (#42). Los resultados finales (Pythia-70M y Pythia-160M,
 > rango centrado y fase de mitigación) están en el paper, [`docs/paper/paper.pdf`](paper/paper.pdf),
-> y en `docs/resultados/`. Los huecos marcados como `PENDIENTE (#17, GPU)` corresponden a
-> experimentos que el paper sustituye por las versiones en CPU.
+> y en `docs/resultados/`. Las notas de las secciones 5.5, 5.6, 6 y 8 indican dónde se tratan en
+> el paper los experimentos posteriores a este informe.
 
 Convenciones de citas de código: `archivo.py::función` indica dónde está implementada cada
 fórmula. Todos los números de las secciones 5–8 salen de `docs/resultados/pythia-70m/`; las tablas
@@ -423,21 +423,18 @@ discontinua = accuracy de probing).*
 
 ### 5.5 Modelos grandes y evolución durante el entrenamiento
 
-> PENDIENTE (#17, GPU): tablas y figuras de métricas por capa de Pythia-160M/410M/1.4B/2.8B,
-> Mamba-130M/370M y Llama 3 8B frente a la profundidad normalizada, con su diagnóstico.
-
-> PENDIENTE (#17, GPU): evolución de las métricas a lo largo de los checkpoints de Pythia-160M.
-
-> PENDIENTE (#17, GPU): probing por capa en los modelos grandes.
+> **Nota.** El paper amplía el análisis a Pythia-160M (12 capas): métricas por capa, probing,
+> gradientes en W_Q/W_K y diagnóstico, comparados con Pythia-70M frente a la profundidad
+> normalizada (sección «Resultados» del paper y `docs/resultados/pythia-160m/`). Los modelos
+> mayores del plan inicial y la evolución a lo largo de los checkpoints no se han ejecutado; el
+> paper los recoge como limitación y trabajo futuro.
 
 ### 5.6 Mitigación: baseline, regularizador y early stopping
 
-> PENDIENTE (#17, GPU): perplejidad de validación y entropía del cuello de botella a lo largo
-> del entrenamiento para baseline, regularizador (λ = 0.1) y early stopping, en Pythia-70M y
-> Pythia-160M.
-
-> PENDIENTE (#17, GPU): accuracy de probing de la capa final y de la mejor capa intermedia de
-> cada variante frente al baseline (último objetivo de la fase 3).
+> **Nota.** La fase de mitigación se ejecutó en una versión reducida en CPU sobre Pythia-70M:
+> línea base, regularizador con λ = 0,1 y λ = 10 y early stopping, con perplejidad, entropía de la
+> capa de compresión y probing por capa de cada variante (subsección «Mitigación (versión
+> reducida)» del paper y `docs/resultados/mitigacion-pythia-70m-cpu/`).
 
 ## 6. Discusión
 
@@ -483,13 +480,15 @@ efectivo 71,8 → 28,6 y entropía de prompt (que ya centra los tokens) 0,81 →
 posible, no comprobada aquí, son las activaciones de gran magnitud en pocas dimensiones del
 residual final de Pythia (Sun et al., 2024), que concentran el espectro.
 
-> PENDIENTE (#17, GPU): comparación cuantitativa `pre_norm` frente a `post_norm` en la capa L
-> (no está en `docs/resultados/`).
+> **Nota.** No se hizo una comparación cuantitativa `pre_norm` frente a `post_norm`. Con las
+> activaciones `pre_norm`, el rango centrado muestra que la caída final del rango sin centrar se
+> debe a una dirección común a todos los tokens
+> (`docs/resultados/pythia-160m/diagnostico_rango_sin_centrar.md` y discusión del paper).
 
 **Efecto del centrado en el rango (#37, otro experimento).** El rango efectivo de los resultados
 es el *sin centrar*, medido sobre el residual de la capa L **antes** de la norma final
-(`pre_norm`, #36). La ampliación del diagnóstico de Bernardo (#37, rama
-`bernardo/issue-13-followup`, aún no integrada en `main`) añade el rango centrado
+(`pre_norm`, #36). La ampliación del diagnóstico de Bernardo (#37, no integrada en
+`main`) añade el rango centrado
 `erank(Z − 1 z̄ᵀ)` como métrica por defecto del diagnóstico, analiza Q y K por separado y mide el
 inicio respecto al máximo acumulado para detectar valles que se recuperan. Pero su análisis de
 Pythia-70M es un experimento **distinto** del de la sección 5: extrae `out.hidden_states`
@@ -500,10 +499,11 @@ bloque intermedio y `‖∂L/∂W_Q‖` y `‖∂L/∂W_K‖` evolucionan en sen
 muestra el efecto de centrar en la convención `post_norm`; **no** dice si el rango centrado cae
 en la capa L con las activaciones `pre_norm` de la sección 5, donde el sesgo de la norma ya no
 interviene y el rango sin centrar sigue cayendo de 71,8 a 28,6. El contraste centrado/sin centrar
-sobre las mismas activaciones `pre_norm` de #42 está pendiente.
+sobre las mismas activaciones `pre_norm` de #42 se hizo después del informe.
 
-> PENDIENTE (#37): rango centrado por capa y diagnóstico con Q y K por separado sobre las
-> activaciones `pre_norm` de #42, exportados a `docs/resultados/`.
+> **Nota.** Con las activaciones `pre_norm`, el rango centrado de Pythia-70M tiene un valle en los
+> bloques 3–4 (87,6 → 67,4) y se recupera en la capa L (78,2); ver
+> `docs/resultados/pythia-70m-centrado/` y el paper.
 
 **Entropía de prompt y rango efectivo miden cosas distintas.** La entropía de prompt usa los
 valores singulares al cuadrado de `Z` *centrada y normalizada por filas*; el rango efectivo de la
@@ -547,8 +547,8 @@ el último bloque.
   cómo se comporte el rango centrado sobre las mismas activaciones `pre_norm` (#37) y de si el
   patrón se mantiene en modelos más profundos.
 
-> PENDIENTE (#17, GPU): conclusiones sobre los modelos grandes y sobre si el regularizador o el
-> early stopping mejoran la capa final frente al baseline.
+> **Nota.** Las conclusiones finales, con Pythia-160M, el rango centrado y la mitigación
+> reducida, están en el paper.
 
 ## 9. Uso de herramientas de IA
 

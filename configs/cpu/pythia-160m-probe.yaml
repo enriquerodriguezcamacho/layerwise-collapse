@@ -6,4 +6,4 @@ runtime:
 probe_data:
   num_examples: 8000
 output:
-  dir: results/today/pythia-160m/probe
+  dir: results/cpu/pythia-160m/probe
