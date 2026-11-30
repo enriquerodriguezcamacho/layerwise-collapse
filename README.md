@@ -128,12 +128,18 @@ sbatch scripts/slurm/train_baseline.sh configs/train_early_stopping.yaml
 python -m pytest -q
 ```
 
-## Desarrollo con agentes
+## Paper
 
-El código lo desarrollan Claude Code y Codex por turnos sobre los issues del repo
-(uno implementa, el otro revisa). Reglas en [`AGENTS.md`](AGENTS.md); cómo lanzarlo en
-[`.agents/README.md`](.agents/README.md). El reparto por issue y el papel de los autores
-están en la sección «Uso de herramientas de IA» de [`docs/report.md`](docs/report.md).
+El documento principal del proyecto es el paper [`docs/paper/paper.pdf`](docs/paper/paper.pdf), con
+los resultados de Pythia-70M y Pythia-160M y la fase de mitigación. [`docs/report.md`](docs/report.md)
+es el informe técnico intermedio, con el detalle de la implementación.
+
+## Uso de herramientas de IA
+
+En este trabajo se han utilizado asistentes de inteligencia artificial para programar y revisar el
+código, ejecutar parte de los experimentos y redactar el texto. La definición del plan de trabajo,
+las decisiones de diseño, la interpretación de los resultados y la revisión final corresponden a los
+autores.
 
 ## Referencia
 
