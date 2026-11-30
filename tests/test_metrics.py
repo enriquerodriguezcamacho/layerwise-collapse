@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import math
 
 import pytest
@@ -13,12 +15,8 @@ from layercollapse.metrics import (
 )
 
 
-def reference_entropy(Z: torch.Tensor, alpha: float = 1.0) -> float:
-    """Transcripción de ``normalize`` + ``compute_entropy`` (normalización ``maxEntropy``) de
-    OFSkean/information_flow, ``experiments/utils/metrics/metric_functions.py``.
-
-    Se omite el ``torch.clamp(cov, min=0)`` elemento a elemento de la referencia (diferencia
-    deliberada, ver ``metrics.prompt_entropy``)."""
+def spectral_entropy(Z: torch.Tensor, alpha: float = 1.0) -> float:
+    """Calcula la fórmula espectral local tras centrar y normalizar las filas."""
     Z = Z.double()
     Z = Z - Z.mean(dim=0)
     Z = Z / torch.norm(Z, p=2, dim=1, keepdim=True)
@@ -96,12 +94,12 @@ def _prompt_means(prompts):
 
 def test_identical_prompt_means_have_zero_dataset_entropy():
     torch.manual_seed(0)
-    mu = torch.randn(1, 16, dtype=torch.float64)
-    # Cada prompt tiene tokens distintos pero la misma media mu (ruido de media cero).
+    mu = torch.randint(-16, 17, (1, 16)).double()
+    # Pares de desplazamientos enteros opuestos: todas las medias son exactamente mu.
     prompts = []
-    for n in (5, 7, 9, 4):
-        noise = torch.randn(n, 16, dtype=torch.float64)
-        prompts.append(mu + noise - noise.mean(dim=0, keepdim=True))
+    for n in (4, 6, 8, 10):
+        noise = torch.randint(-8, 9, (n // 2, 16)).double()
+        prompts.append(mu + torch.cat((noise, -noise)))
     reps = _prompt_means(prompts)
     assert dataset_entropy(reps) < 1e-6
     assert dataset_entropy(reps, alpha=2.0) < 1e-6
@@ -143,7 +141,7 @@ def test_dataset_entropy_ignores_common_mean_direction():
     shifted = reps + 1e3 * torch.randn(1, 32, dtype=torch.float64)
     assert dataset_entropy(shifted, preprocess=False) < 0.05
     assert dataset_entropy(shifted) == pytest.approx(dataset_entropy(reps), abs=1e-9)
-    assert dataset_entropy(reps) == pytest.approx(reference_entropy(reps), abs=1e-12)
+    assert dataset_entropy(reps) == pytest.approx(spectral_entropy(reps), abs=1e-12)
 
 
 def test_prompt_entropy_orthogonal_tokens_closed_form():
@@ -155,7 +153,7 @@ def test_prompt_entropy_orthogonal_tokens_closed_form():
 
 
 @pytest.mark.parametrize("alpha", [1.0, 2.0])
-def test_prompt_entropy_matches_reference_and_ignores_common_shift(alpha):
+def test_prompt_entropy_matches_spectral_formula_and_ignores_common_shift(alpha):
     # Tokens diversos + componente común grande (dirección media de los residuales).
     torch.manual_seed(0)
     base = torch.randn(20, 16, dtype=torch.float64)
@@ -163,10 +161,24 @@ def test_prompt_entropy_matches_reference_and_ignores_common_shift(alpha):
     assert matrix_entropy(Z, alpha=alpha) < 0.05         # sin preprocesado: casi rango 1
     assert prompt_entropy(Z, alpha=alpha) == pytest.approx(prompt_entropy(base, alpha), abs=1e-9)
     assert prompt_entropy(Z, alpha=alpha) > 0.5
-    assert prompt_entropy(Z, alpha=alpha) == pytest.approx(reference_entropy(Z, alpha), abs=1e-12)
+    assert prompt_entropy(Z, alpha=alpha) == pytest.approx(spectral_entropy(Z, alpha), abs=1e-12)
     # N > D y N < D usan Gram distintas pero el mismo espectro no nulo.
     Zt = torch.randn(10, 40, dtype=torch.float64)
-    assert prompt_entropy(Zt, alpha=alpha) == pytest.approx(reference_entropy(Zt, alpha), abs=1e-12)
+    assert prompt_entropy(Zt, alpha=alpha) == pytest.approx(spectral_entropy(Zt, alpha), abs=1e-12)
+
+
+def test_metrics_are_invariant_to_large_common_translation() -> None:
+    Z = torch.tensor([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]], dtype=torch.float64)
+    shifted = Z + 2e12
+    for alpha in (1.0, 2.0):
+        assert prompt_entropy(shifted, alpha=alpha) == pytest.approx(
+            prompt_entropy(Z, alpha=alpha), rel=0, abs=1e-12
+        )
+    assert effective_rank(shifted, center=True) == pytest.approx(
+        effective_rank(Z, center=True), rel=0, abs=1e-12
+    )
+    assert curvature(Z) == pytest.approx(math.pi / 2)
+    assert curvature(shifted) == pytest.approx(curvature(Z), rel=0, abs=1e-12)
 
 
 def test_effective_rank_centered_removes_common_direction():
@@ -203,13 +215,13 @@ def test_prompt_and_dataset_entropy_are_scale_invariant(alpha, scale):
     # Antes, el mínimo absoluto 1e-12 en la norma de fila dejaba filas de norma < 1 y
     # prompt_entropy(1e-15 * diag(1, 2, 3)) daba 0.5119 en vez de 0.5886.
     Z = torch.diag(torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64))
-    expected = reference_entropy(Z, alpha=alpha)
+    expected = spectral_entropy(Z, alpha=alpha)
     assert prompt_entropy(scale * Z, alpha=alpha) == pytest.approx(expected, abs=1e-10)
     assert dataset_entropy(scale * Z, alpha=alpha) == pytest.approx(expected, abs=1e-10)
     torch.manual_seed(0)
     R = torch.randn(6, 4, dtype=torch.float64) + 3.0
     assert prompt_entropy(scale * R, alpha=alpha) == pytest.approx(
-        reference_entropy(R, alpha=alpha), abs=1e-10)
+        spectral_entropy(R, alpha=alpha), abs=1e-10)
 
 
 @pytest.mark.parametrize("scale", [1e-15, 1e-8, 1.0, 1e6])

@@ -42,6 +42,13 @@ def matrix_entropy(Z: torch.Tensor, alpha: float = 1.0, normalize: bool = True) 
     en [0, 1]. Es la fórmula sobre ``Z`` tal cual, sin preprocesado: la "prompt entropy" y la
     "dataset entropy" del paper la aplican tras centrar y normalizar filas (ver
     ``prompt_entropy`` y ``dataset_entropy``).
+
+    Para alpha = 2 se conserva la ec. 1 de Skean et al. (2025), S_2(K) = -log(||K||_F²).
+    En el código público, ``compute_entropy`` entrega a ``repitl`` una Gram de traza 1.
+    La dependencia Git sin fijar declara la versión 1.0.7 en la revisión comprobada
+    (e5d8a125ca5adb76b1d148a567ceefbb81372c28). Su rama ``frobeniusGIP`` divide ||K||_F²
+    por m², con m = min(N, D), y suma así 2 log(m) a S_2 antes de normalizar
+    (2 unidades con ``maxEntropy`` si m > 1, para la misma Gram).
     """
     lam = _normalized_gram_eigvals(Z)
     lam = lam[lam > 0]
@@ -69,19 +76,21 @@ def center_and_normalize_rows(Z: torch.Tensor, eps: float = 1e-12) -> torch.Tens
     ``Z`` tiene forma (N, D). Sin él, una dirección media común a todas las filas (típica de
     los residuales de los LLMs) domina el espectro de la Gram y la entropía sale ~0 aunque las
     filas difieran. Diferencia deliberada: una fila que queda nula tras centrar (norma <=
-    1e-12 * max_i ||z_i||, es decir, igual a la media salvo redondeo) se deja a 0; la
+    1e-12 * max_i ||z_i - z_0||, es decir, igual a la media salvo redondeo) se deja a 0; la
     referencia divide por cero (NaN) o normaliza el ruido de redondeo. Las filas no nulas se
     dividen por su norma real (sin mínimo absoluto), así que el resultado es invariante a
     reescalar Z por cualquier factor positivo. Con N = 0 devuelve la matriz vacía. Devuelve
-    float64. ``eps`` se conserva por compatibilidad y no interviene.
+    float64. El centrado se calcula en coordenadas relativas a la primera fila para
+    preservar la invariancia a traslaciones. ``eps`` se conserva por compatibilidad y no interviene.
     """
     Z = Z.double()
     if Z.shape[0] == 0:
         return Z.clone()
+    Z = Z - Z[:1]
     C = Z - Z.mean(dim=0, keepdim=True)
     norms = C.norm(dim=-1, keepdim=True)
     scale = Z.norm(dim=-1).max()
-    null = (norms <= _NULL_REL_TOL * scale) | (norms == 0)
+    null = norms <= _NULL_REL_TOL * scale
     safe = torch.where(null, torch.ones_like(norms), norms)
     return torch.where(null, torch.zeros_like(C), C / safe)
 
@@ -115,26 +124,26 @@ def effective_rank(Z: torch.Tensor, center: bool = False) -> float:
 
         erank(Z) = exp(-sum_i p_i log p_i),   p_i = sigma_i(Z) / sum_j sigma_j(Z)
 
-    No forma parte de las métricas de Skean et al. (2025) (la referencia usa dimensión
-    intrínseca TwoNN). Diferencia deliberada: por defecto se calcula sobre Z *sin* centrar ni
-    normalizar filas, para que detecte el colapso hacia una dirección común (que el centrado
-    de ``prompt_entropy`` elimina por construcción). ``center=True`` resta la media de filas.
+    Skean et al. (2025) incluyen el rango efectivo en la sec. 3.3.1 y lo relacionan con la
+    entropía matricial en el teorema 1. El código público estima la dimensión intrínseca
+    mediante TwoNN. Por defecto el rango se calcula sobre Z tal cual para detectar el colapso
+    hacia una dirección común. Con ``center=True`` se resta la media en coordenadas relativas
+    a la primera fila.
 
     Los valores singulares se dividen por su suma real (sin mínimo absoluto), así que el
     resultado es invariante a escala. Convención: un espectro nulo (Z = 0, o filas iguales con
-    ``center=True``, salvo redondeo: sum_i sigma_i <= 1e-12 * max_i ||z_i||) da 1, el mismo
+    ``center=True``) da 1, el mismo
     valor que el colapso a una dirección.
     """
     Z = Z.double()
     if Z.numel() == 0:
         return 1.0
-    scale = Z.norm(dim=-1).max()
     if center:
+        Z = Z - Z[:1]
         Z = Z - Z.mean(dim=0, keepdim=True)
     s = torch.linalg.svdvals(Z)
     total = s.sum()
-    # Nulo salvo redondeo, relativo a la escala de los datos (como center_and_normalize_rows).
-    if total <= 0 or total <= _NULL_REL_TOL * scale:
+    if total <= 0:
         return 1.0
     p = s / total
     p = p[p > 0]
@@ -191,7 +200,7 @@ def curvature(Z: torch.Tensor, eps: float = 1e-12) -> float:
     original; (3) con N < 3 la referencia devuelve 0 y aquí se lanza un error.
 
     Convención para desplazamientos nulos (como la referencia): si ||v_k|| o ||v_{k+1}|| es
-    nulo (tokens consecutivos iguales salvo redondeo: norma <= 1e-12 * max_i ||z_i||), el
+    nulo (norma <= 1e-12 * max(eps, max_i ||v_i||)), el
     ángulo está indefinido y se toma c_k = 0; el par cuenta en la media. Así una trayectoria
     constante (colapso total) tiene curvatura 0 y no pi/2.
     """
@@ -200,7 +209,7 @@ def curvature(Z: torch.Tensor, eps: float = 1e-12) -> float:
     Z = Z.double()
     V = Z[1:] - Z[:-1]
     norms = V.norm(dim=1)
-    scale = Z.norm(dim=1).max().clamp_min(eps)
+    scale = norms.max().clamp_min(eps)
     null = norms <= _NULL_REL_TOL * scale
     num = (V[:-1] * V[1:]).sum(dim=1)
     den = norms[:-1] * norms[1:]
