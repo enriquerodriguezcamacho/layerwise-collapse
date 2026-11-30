@@ -580,11 +580,20 @@ contrastado con cuatro registros locales independientes, que coinciden en todas 
 3. las líneas `Implementado-por` / `Revisado-por` del commit de `main` (o del de la rama, en #18);
 4. el nombre de la rama `agent/<agente>/issue-N`.
 
-**Lo que no se ha comprobado directamente** son las etiquetas, los asignados y los PRs en la web
-de GitHub: la sesión que redactó el informe no tenía acceso a la API de GitHub. La fuente 1 dice
-qué escribió el orquestador en GitHub, pero no descarta que alguien lo cambiara a mano después;
-esa comprobación final les queda a los autores. Las filas «Bernardo + Claude Code» no pasaron
-por el orquestador: salen de los nombres de rama `bernardo/*` y de las líneas `Co-Authored-By`.
+**Contraste con GitHub.** El 30 de noviembre de 2026 se contrastó la tabla con los metadatos
+de GitHub obtenidos por su API (`gh api`): para cada issue, sus etiquetas `agent:*` y sus
+asignados; para cada PR, sus etiquetas `agent:*`, la línea «Implementado por X, revisado por Y»
+de su descripción, la rama de origen, el `Closes #N` y su autor. Coinciden en todas las filas,
+sin discrepancias:
+
+- Los 20 issues que pasaron por el orquestador tienen la etiqueta `agent:<implementador>`, igual
+  que su PR, cuya descripción y rama (`agent/<implementador>/issue-N`) nombran al mismo agente.
+- #13 y #17 están asignados a Bernardo (`berordas`), y los PRs #34, #35 y #37 son suyos.
+- Los PRs del orquestador (#1, #26, #29, #38, #47) no tienen etiqueta `agent:*` ni cierran
+  ningún issue. Aparecen con Enrique como autor porque se abrieron con su cuenta.
+
+Las filas «Bernardo + Claude Code» no pasaron por el orquestador: que se usara Claude Code
+consta en las descripciones de esos PRs y en las líneas `Co-Authored-By` de sus commits.
 
 **#18 y el PR #50.** Los cuatro registros coinciden: implementa Claude Code y revisa Codex
 (`implementa claude, revisa codex` y `PR #50 abierto` en el registro; `1-implement/claude.json` y
@@ -594,8 +603,8 @@ empieza con «Eres `$agent` y en este turno revisas el trabajo de `$partner`», 
 `agent` = implementador y `partner` = revisor. Por eso, en **todas** las revisiones (no solo en
 #18), el texto del encargo nombra al revisor con el nombre del implementador, aunque quien se
 ejecuta es el revisor correcto: en #18, el encargo de revisión dice «Eres claude», pero el
-fichero de la ronda es `codex.log`. Es una errata del texto del encargo y no cambia quién hizo
-cada cosa.
+fichero de la ronda es `codex.log`. Es una errata del texto del encargo, corregida después en el orquestador, y no cambia quién
+hizo cada cosa.
 
 «—» indica que el issue no pasó por la revisión cruzada de agentes del orquestador:
 
