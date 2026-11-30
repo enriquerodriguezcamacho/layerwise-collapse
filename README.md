@@ -31,8 +31,9 @@ Informe completo en [`docs/report.md`](docs/report.md); plan y avance en
 | Auditoría frente a la implementación de referencia | Hecho (#36, #40, #41, #46, [`docs/auditoria.md`](docs/auditoria.md)) | — |
 
 Resultado preliminar (Pythia-70M, un modelo y una semilla): la mayor caída de rango y entropía
-está en el último bloque y es abrupta, no hay desvanecimiento de gradientes Q/K y la ventaja de
-las capas intermedias en probing no supera el ruido. Detalles y limitaciones en el informe.
+está en el último bloque y es abrupta y no hay desvanecimiento de gradientes Q/K. La mejor capa
+de probing supera a la final en 1,5 puntos, una estimación descriptiva: su significación queda
+pendiente de un análisis pareado. Detalles y limitaciones en el informe.
 
 ## Estructura
 

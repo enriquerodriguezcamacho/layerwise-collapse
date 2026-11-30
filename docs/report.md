@@ -9,7 +9,9 @@ Bernardo Ordás Cernadas.
 > aparecen como huecos marcados con `> PENDIENTE (#17, GPU)`.
 
 Convenciones de citas de código: `archivo.py::función` indica dónde está implementada cada
-fórmula. Todos los números de las secciones 5–8 salen de `docs/resultados/pythia-70m/`.
+fórmula. Todos los números de las secciones 5–8 salen de `docs/resultados/pythia-70m/`; las tablas
+se contrastan celda a celda con esos archivos en `tests/test_report.py`, y las cifras de la prosa
+solo por pertenencia (ver el docstring de ese test).
 
 ## 1. Introducción e hipótesis
 
@@ -280,15 +282,46 @@ La perplejidad de validación es `exp` de la entropía cruzada media por token
 
 **Early stopping** (`src/layercollapse/train.py::EarlyStopping`). En cada evaluación t, con
 `S̄_t` la entropía media de las capas monitorizadas (`auto` = capa de máxima compresión del paso 0;
-entropía matricial sin preprocesar, como el regularizador):
+entropía matricial sin preprocesar, como el regularizador). La monitorización, la selección
+automática de capa (`auto`, tanto para el early stopping como para el regularizador) y el
+early stopping usan el orden `metrics.alpha` a través de
+`src/layercollapse/train.py::layer_metrics`, mientras que la pérdida regularizada usa
+`entropy_regularization.alpha`: en las configuraciones de la fase 3 se monitoriza con α = 1 (valor
+por defecto de `configs/default.yaml`) y se regulariza con α = 2.
 
-- la evaluación es **admisible** si `PPL_t ≤ PPL_max`;
-- **mejora** si es admisible y `S̄_t > S̄_best`; entonces se guarda el checkpoint y el contador
-  vuelve a 0; si no, el contador aumenta en 1;
-- se **para** si `S̄_t < umbral` (opcional) o si el contador llega a `patience`.
+- la evaluación es **admisible** si `PPL_t` es finita y `PPL_t ≤ PPL_max`;
+- **mejora** si es admisible, `S̄_t` es finita y `S̄_t > S̄_best`; entonces se guarda el
+  checkpoint y el contador vuelve a 0; si no, el contador aumenta en 1;
+- se **para** si `S̄_t` es finita y `S̄_t < umbral` (opcional) o si el contador llega a
+  `patience`.
 
 El modelo elegido es el último checkpoint que mejoró: la máxima entropía del cuello de botella
 entre los que cumplen el límite de perplejidad.
+
+### 3.13 Verificación de las fórmulas
+
+Que el informe cite una función no garantiza que la fórmula escrita sea la que implementa. La
+correspondencia se verifica en tres sitios: (i) el docstring de cada función repite la fórmula y
+su referencia (regla de `AGENTS.md`); (ii) los tests unitarios comparan la implementación con
+casos de solución analítica, listados abajo; y (iii) la auditoría frente a la referencia
+(`docs/auditoria.md`). `tests/test_report.py` solo comprueba que las citas de esta tabla existen;
+la equivalencia entre la fórmula escrita en este informe y el código se revisó a mano.
+
+| Fórmula | Implementación | Tests con solución analítica |
+|---|---|---|
+| Entropía matricial | `src/layercollapse/metrics.py::matrix_entropy` | `tests/test_metrics.py::test_rank_one_has_zero_entropy_and_unit_rank`, `tests/test_metrics.py::test_orthogonal_tokens_have_max_entropy`, `tests/test_metrics.py::test_matrix_entropy_is_scale_invariant` |
+| Entropía de prompt | `src/layercollapse/metrics.py::prompt_entropy` | `tests/test_metrics.py::test_prompt_entropy_orthogonal_tokens_closed_form`, `tests/test_metrics.py::test_prompt_entropy_matches_spectral_formula_and_ignores_common_shift` |
+| Rango efectivo | `src/layercollapse/metrics.py::effective_rank` | `tests/test_metrics.py::test_rank_one_has_zero_entropy_and_unit_rank`, `tests/test_metrics.py::test_effective_rank_flat_spectrum_is_scale_invariant`, `tests/test_metrics.py::test_effective_rank_centered_removes_common_direction` |
+| Curvatura | `src/layercollapse/metrics.py::curvature` | `tests/test_metrics.py::test_straight_line_has_zero_curvature`, `tests/test_metrics.py::test_zigzag_curvature` |
+| Entropía de dataset | `src/layercollapse/metrics.py::dataset_entropy` | `tests/test_metrics.py::test_identical_prompt_means_have_zero_dataset_entropy`, `tests/test_metrics.py::test_orthogonal_prompt_means_dataset_entropy`, `tests/test_metrics.py::test_dataset_entropy_ignores_common_mean_direction` |
+| InfoNCE | `src/layercollapse/metrics.py::infonce` | `tests/test_invariance_metrics.py::test_infonce_identical_orthogonal_views_closed_form`, `tests/test_invariance_metrics.py::test_infonce_collapsed_is_log_p` |
+| LiDAR | `src/layercollapse/metrics.py::lidar` | `tests/test_invariance_metrics.py::test_lidar_orthogonal_classes_isotropic_within`, `tests/test_invariance_metrics.py::test_lidar_anisotropic_within_uses_pk_divisor`, `tests/test_invariance_metrics.py::test_lidar_invariant_to_invertible_linear_map` |
+| DiME | `src/layercollapse/metrics.py::dime` | `tests/test_invariance_metrics.py::test_dime_collapsed_is_zero`, `tests/test_invariance_metrics.py::test_dime_orthogonal_prompts_is_zero` |
+| Gradientes Q/K | `src/layercollapse/gradients.py::qk_grad_norms` | `tests/test_gradients.py::test_gpt_neox_reconstructs_projection_gradients` |
+| Diagnóstico | `src/layercollapse/diagnosis.py::drop_concentration`, `src/layercollapse/diagnosis.py::collapse_onset`, `src/layercollapse/diagnosis.py::collapse_profile`, `src/layercollapse/diagnosis.py::compression_layer` | `tests/test_diagnosis.py::test_step_is_abrupt_and_ramp_is_gradual`, `tests/test_diagnosis.py::test_linear_ramp_of_k_layers_has_concentration_one_over_k`, `tests/test_diagnosis.py::test_onset_is_searched_after_the_peak`, `tests/test_diagnosis.py::test_compression_layer_skips_embeddings_and_prefers_shallow_ties` |
+| Regularizador | `src/layercollapse/regularization.py::differentiable_matrix_entropy` | `tests/test_regularization.py::test_value_matches_matrix_entropy`, `tests/test_regularization.py::test_gradient_matches_finite_differences` |
+| Learning rate | `src/layercollapse/train.py::lr_factor` | `tests/test_train.py::test_lr_factor_warmup_and_cosine` |
+| Early stopping | `src/layercollapse/train.py::EarlyStopping` | `tests/test_train.py::test_early_stopping_patience_and_perplexity`, `tests/test_train.py::test_early_stopping_threshold_is_strict` |
 
 ## 4. Configuración experimental
 
@@ -431,9 +464,13 @@ discontinua = accuracy de probing).*
   transformer pre-LN, donde las capas cercanas a la salida reciben los gradientes mayores. La
   norma conjunta está dominada por K, así que puede ocultar una tendencia de Q (ver #37 abajo).
 - *Mejor capa intermedia.* La mejor capa en test es la 1 (78,8 %) y en validación la 2 (78,9 %),
-  frente al 77,3 % de la última, pero todas las capas están en un rango de 1,5 puntos y el error
-  estándar de una accuracy con 1600 ejemplos es de ≈ 1 punto. Los embeddings ya dan 77,3 %: SST-2
-  con media de tokens es casi léxica y discrimina poco entre capas.
+  frente al 77,3 % de la última: una diferencia de 1,5 puntos, que aquí se da solo como estimación
+  descriptiva. Su significación no se puede evaluar con estos datos: las dos capas se miden sobre
+  los mismos 1600 ejemplos de test, así que el error de la diferencia depende de cuántos ejemplos
+  acierta solo una de ellas, y las tablas solo guardan accuracies marginales. Además, la "mejor
+  capa" se elige mirando el test, lo que sesga la diferencia al alza. Hace falta un análisis
+  pareado (p. ej., McNemar o bootstrap pareado sobre las predicciones por ejemplo) que tenga en
+  cuenta esa selección. Los embeddings ya dan 77,3 %: SST-2 con media de tokens es casi léxica.
 
 **Efecto de la norma final en la capa L (#36).** Medir la capa L después de la norma final, como
 hace por defecto Hugging Face, mezcla dos operaciones distintas: la LayerNorm re-centra y
@@ -448,25 +485,32 @@ residual final de Pythia (Sun et al., 2024), que concentran el espectro.
 > PENDIENTE (#17, GPU): comparación cuantitativa `pre_norm` frente a `post_norm` en la capa L
 > (no está en `docs/resultados/`).
 
-**Efecto del centrado en el rango (#37).** El rango efectivo de los resultados es el *sin
-centrar*. La ampliación del diagnóstico de Bernardo (#37, aún no integrada en `main`) añade el
-rango centrado `erank(Z − 1 z̄ᵀ)` como métrica por defecto del diagnóstico, analiza Q y K por
-separado y mide el inicio respecto al máximo acumulado para detectar valles que se recuperan. Su
-análisis preliminar en Pythia-70M indica que el rango centrado no cae en la última capa (la caída
-del rango sin centrar se debería a una componente común), que el mínimo del rango centrado está
-en un bloque intermedio y que `‖∂L/∂W_Q‖` y `‖∂L/∂W_K‖` evolucionan en sentidos opuestos. Si se
-confirma, cambiaría la lectura de esta sección: el "colapso abrupto final" sería sobre todo una
-deriva común de los tokens y la compresión de la parte variable sí sería intermedia. Hay que
-tener en cuenta que la entropía de prompt, que sí centra, también cae en la capa 6, por lo que el
-centrado no explica por sí solo toda la caída.
+**Efecto del centrado en el rango (#37, otro experimento).** El rango efectivo de los resultados
+es el *sin centrar*, medido sobre el residual de la capa L **antes** de la norma final
+(`pre_norm`, #36). La ampliación del diagnóstico de Bernardo (#37, rama
+`bernardo/issue-13-followup`, aún no integrada en `main`) añade el rango centrado
+`erank(Z − 1 z̄ᵀ)` como métrica por defecto del diagnóstico, analiza Q y K por separado y mide el
+inicio respecto al máximo acumulado para detectar valles que se recuperan. Pero su análisis de
+Pythia-70M es un experimento **distinto** del de la sección 5: extrae `out.hidden_states`
+directamente, así que su capa L es la salida de la LayerNorm final (`post_norm`), y atribuye la
+caída final del rango sin centrar al sesgo de esa norma, que suma el mismo vector a todos los
+tokens. En esa extracción, el rango centrado no cae en la última capa, su mínimo está en un
+bloque intermedio y `‖∂L/∂W_Q‖` y `‖∂L/∂W_K‖` evolucionan en sentidos opuestos. Ese resultado
+muestra el efecto de centrar en la convención `post_norm`; **no** dice si el rango centrado cae
+en la capa L con las activaciones `pre_norm` de la sección 5, donde el sesgo de la norma ya no
+interviene y el rango sin centrar sigue cayendo de 71,8 a 28,6. El contraste centrado/sin centrar
+sobre las mismas activaciones `pre_norm` de #42 está pendiente.
 
-> PENDIENTE (#37): tabla del rango centrado por capa y diagnóstico con Q y K por separado,
-> exportados a `docs/resultados/`.
+> PENDIENTE (#37): rango centrado por capa y diagnóstico con Q y K por separado sobre las
+> activaciones `pre_norm` de #42, exportados a `docs/resultados/`.
 
-**Entropía de prompt y rango efectivo no son independientes.** Ambas son entropías espectrales
-de la misma `Z` (sobre `σ_i²` y `σ_i`, respectivamente), así que es de esperar que sus mínimos
-coincidan; que la capa de máxima compresión coincida con el colapso de rango no es, por sí solo,
-evidencia a favor de la hipótesis.
+**Entropía de prompt y rango efectivo miden cosas distintas.** La entropía de prompt usa los
+valores singulares al cuadrado de `Z` *centrada y normalizada por filas*; el rango efectivo de la
+sección 5 usa los valores singulares de la `Z` *original*. Sumar el mismo vector a todos los
+tokens deja fija la entropía de prompt y puede llevar el rango sin centrar hacia 1, así que sus
+mínimos no tienen por qué coincidir. En Pythia-70M, de hecho, la capa de máxima compresión (6) no
+coincide con el inicio del colapso de rango (3), aunque ambas métricas tienen su mayor caída en
+el último bloque.
 
 ## 7. Limitaciones
 
@@ -474,7 +518,8 @@ evidencia a favor de la hipótesis.
   tarea de probing. Con 6 bloques la clasificación gradual/abrupta depende de un único bloque y de
   los umbrales (`drop`, `abrupt_threshold`).
 - **Sin barras de error** para las métricas de dataset e invarianza (un valor por capa) ni prueba
-  pareada para el probing (p. ej., McNemar).
+  pareada para el probing (p. ej., McNemar): `probe_per_layer.csv` no guarda las predicciones por
+  ejemplo, que serían necesarias para comparar dos capas.
 - **Probing con SST-2**: el split `train` de GLUE contiene subfrases de los mismos árboles, así que
   una partición al azar puede filtrar fragmentos entre train y test (P2 de `docs/auditoria.md`).
 - **Diferencias con la referencia** (documentadas en los docstrings y en `docs/auditoria.md`):
@@ -493,11 +538,13 @@ evidencia a favor de la hipótesis.
   early stopping, con una auditoría frente a la implementación de referencia.
 - En Pythia-70M, la diversidad de las representaciones se reduce de forma moderada en los bloques
   intermedios, pero la mayor caída de rango y entropía ocurre en el último bloque y es abrupta
-  (concentración 0,84). No hay desvanecimiento de gradientes en W_Q/W_K con la profundidad, y la
-  ventaja de las capas intermedias en probing (1,5 puntos) no supera el ruido de muestreo.
+  (concentración 0,84). No hay desvanecimiento de gradientes en W_Q/W_K con la profundidad. La
+  mejor capa de probing supera a la final en 1,5 puntos, una estimación descriptiva cuya
+  significación queda pendiente de un análisis pareado que tenga en cuenta la selección de la
+  mejor capa.
 - Con estos datos, la hipótesis de colapso gradual **ni se confirma ni se descarta**: depende de
-  cómo se trate la componente común (rango centrado, #37) y de si el patrón se mantiene en modelos
-  más profundos.
+  cómo se comporte el rango centrado sobre las mismas activaciones `pre_norm` (#37) y de si el
+  patrón se mantiene en modelos más profundos.
 
 > PENDIENTE (#17, GPU): conclusiones sobre los modelos grandes y sobre si el regularizador o el
 > early stopping mejoran la capa final frente al baseline.
@@ -519,9 +566,17 @@ dos agentes de programación, **Claude Code** (Anthropic) y **Codex** (OpenAI), 
 - **Trabajo de Bernardo con Claude Code.** El diagnóstico (#13), su ampliación (#37), el análisis
   del problema de la norma final (#36) y los experimentos en GPU (#17).
 
-Reparto por issue, sacado de los commits de `main` (líneas `Implementado-por` / `Revisado-por`
-que escribe el orquestador) y de las ramas `agent/<agente>/issue-N` y `bernardo/*`. «—» indica
-que el issue no pasó por la revisión cruzada de agentes del orquestador:
+Reparto por issue, sacado **solo del historial git local**: las líneas `Implementado-por` /
+`Revisado-por` que el orquestador escribe en cada commit de `main` y los nombres de las ramas
+`agent/<agente>/issue-N` y `bernardo/*`. El orquestador también pone la etiqueta `agent:*` del
+implementador en el issue y en el PR (`.agents/orchestrator.py`), pero **las etiquetas, los
+asignados y los PRs de GitHub no se han contrastado** con esta tabla: no eran accesibles desde la
+sesión que redactó el informe. Quedan, por tanto, sin verificación externa todas las filas, y en
+especial las marcadas «Bernardo + Claude Code», que salen de los nombres de rama y de las líneas
+`Co-Authored-By`, no del orquestador. Para #18, el commit registra a Claude Code como
+implementador y a Codex como revisor, y así lo indican también las instrucciones de las rondas de
+revisión que recibió Claude Code; si el registro del PR #50 dijera otra cosa, prevalece el PR.
+«—» indica que el issue no pasó por la revisión cruzada de agentes del orquestador:
 
 | Issue | Tema | Implementa | Revisa |
 |---|---|---|---|
