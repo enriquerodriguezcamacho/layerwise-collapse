@@ -1,0 +1,10 @@
+# Probing lineal por capa de los resultados preliminares en CPU (issue #42), SST-2.
+extends: ../probe.yaml
+model:
+  name: EleutherAI/pythia-70m
+runtime:
+  device: cpu
+probe_data:
+  num_examples: 8000               # test = 1600 ejemplos: error estándar ~1 punto de accuracy
+output:
+  dir: results/preliminary/pythia-70m/probe
