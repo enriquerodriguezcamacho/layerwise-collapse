@@ -1,0 +1,9 @@
+# Resultados preliminares en CPU con Pythia-70M (issue #42): métricas por capa y gradientes Q/K.
+# Tamaño elegido para que todo el pipeline quepa en ~20 minutos de CPU.
+extends: ../models/pythia-70m.yaml
+data:
+  num_prompts: 512                 # P = D = 512: el rango de dataset no queda acotado por P
+runtime:
+  device: cpu
+output:
+  dir: results/preliminary/pythia-70m
