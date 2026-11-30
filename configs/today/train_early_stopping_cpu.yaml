@@ -1,0 +1,26 @@
+# Versión reducida en CPU de train_early_stopping.yaml (mitigación, 30/11/2026): bloques de 128 tokens,
+# lotes de 8 sin acumulación y 300 pasos (~0,3M tokens frente a ~16M del diseño original).
+extends: ../train_early_stopping.yaml
+runtime:
+  device: cpu
+training:
+  data:
+    num_train_texts: 20000
+    num_eval_blocks: 32
+  seq_len: 128
+  max_steps: 300
+  batch_size: 8
+  grad_accum_steps: 1
+  warmup_steps: 30
+  amp: none
+  early_stopping:
+    layers: auto
+    max_perplexity: 120.0          # con bloques de 128 tokens la PPL inicial es 116,9: no aceptar modelos peores que el de partida
+    patience: 3
+  log_every: 10
+  eval_every: 50
+  save_every: 50
+  eval_batch_size: 8
+  checkpoint_dir: checkpoints/today/train_early_stopping_cpu
+output:
+  dir: results/today/train_early_stopping_cpu

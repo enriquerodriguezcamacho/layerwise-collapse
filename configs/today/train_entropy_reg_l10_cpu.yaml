@@ -1,0 +1,11 @@
+# Regularizador con lambda = 10 (versión reducida en CPU). Con lambda = 0,1 el término vale
+# ~1e-3 frente a una pérdida de ~4,2 y no mueve la entropía de la capa 6.
+extends: train_entropy_reg_cpu.yaml
+training:
+  entropy_regularization:
+    lambda: 10.0
+    layers: auto
+    alpha: 2
+  checkpoint_dir: checkpoints/today/train_entropy_reg_l10_cpu
+output:
+  dir: results/today/train_entropy_reg_l10_cpu
