@@ -20,20 +20,29 @@ por qué las capas intermedias suelen superar a las finales en tareas downstream
 
 ## Estado del proyecto
 
-Informe completo en [`docs/report.md`](docs/report.md); plan y avance en
-[`docs/plan.md`](docs/plan.md).
+Resultados finales en el paper, [`docs/paper/paper.pdf`](docs/paper/paper.pdf); tablas y comandos
+para reproducirlos en [`docs/resultados/`](docs/resultados/). Detalle de la implementación en el
+informe técnico [`docs/report.md`](docs/report.md); plan en [`docs/plan.md`](docs/plan.md).
 
-| Fase | Código | Ejecución |
+| Fase | Ejecutado | Resultados |
 |---|---|---|
-| 1. Replicación: métricas por capa, invarianza, probing, checkpoints de Pythia | Hecho (#2–#11) | Pythia-70M en CPU ([`docs/resultados/pythia-70m/`](docs/resultados/pythia-70m/), #42). Modelos grandes y checkpoints: pendiente (#17, DGX) |
-| 2. Diagnóstico: gradientes en W_Q / W_K, capa de máxima compresión, colapso de rango | Hecho (#12, #13); ampliación en curso (#37) | Pythia-70M en CPU (#42) |
-| 3. Mitigación: baseline, regularizador de entropía, early stopping | Hecho (#14–#16) | Pendiente (#17, DGX) |
-| Auditoría frente a la implementación de referencia | Hecho (#36, #40, #41, #46, [`docs/auditoria.md`](docs/auditoria.md)) | — |
+| 1. Replicación: métricas por capa, invarianza y probing | Pythia-70M y Pythia-160M en CPU | [`pythia-70m/`](docs/resultados/pythia-70m/), [`pythia-160m/`](docs/resultados/pythia-160m/) |
+| 2. Diagnóstico: gradientes en W_Q / W_K, compresión y colapso de rango (centrado y sin centrar) | Pythia-70M y Pythia-160M en CPU | [`pythia-70m-centrado/`](docs/resultados/pythia-70m-centrado/), [`pythia-160m/`](docs/resultados/pythia-160m/) |
+| 3. Mitigación: línea base, regularizador de entropía y early stopping | Pythia-70M, versión reducida en CPU | [`mitigacion-pythia-70m-cpu/`](docs/resultados/mitigacion-pythia-70m-cpu/) |
+| Auditoría frente a la implementación de referencia | Hecha | [`docs/auditoria.md`](docs/auditoria.md) |
 
-Resultado preliminar (Pythia-70M, un modelo y una semilla): la mayor caída de rango y entropía
-está en el último bloque y es abrupta y no hay desvanecimiento de gradientes Q/K. La mejor capa
-de probing supera a la final en 1,5 puntos, una estimación descriptiva: su significación queda
-pendiente de un análisis pareado. Detalles y limitaciones en el informe.
+**Resultados.** En los dos modelos, el rango efectivo centrado tiene un valle en las capas
+intermedias que se recupera hacia la salida; en Pythia-160M la mejor capa de probing (83,6 %,
+capa 5) cae dentro del valle y supera en 3,4 puntos a la final. La entrada en el valle es abrupta y
+no hay desvanecimiento de gradientes en W_Q / W_K. La caída de la última capa en el rango sin
+centrar es una dirección común a todos los tokens, no una pérdida de dimensiones. En la versión
+reducida de la mitigación, regularizar la entropía de la capa más comprimida solo surte efecto con
+un peso grande, y entonces empeora la perplejidad y el probing de la capa final y desplaza la
+compresión a las capas intermedias.
+
+**Trabajo futuro.** Modelos mayores (Pythia-410M a 2.8B, Mamba, Llama 3 8B), evolución durante el
+preentrenamiento y la mitigación a escala completa en GPU: el código y las configs están listos
+(`configs/models/`, `configs/training_dynamics/`, `configs/train_*.yaml`, `scripts/slurm/`).
 
 ## Estructura
 
@@ -114,7 +123,20 @@ python scripts/diagnose.py --sweep results/preliminary/sweep/metrics_all.csv \
     --output results/preliminary/diagnosis
 ```
 
-**Fase 3 — Mitigación** (GPU; configs para Pythia-70M y, con sufijo `_160m`, Pythia-160M):
+**Pythia-160M y rango centrado** (CPU, ≈ 15 min): comandos en
+[`docs/resultados/pythia-160m/README.md`](docs/resultados/pythia-160m/README.md) y
+[`docs/resultados/pythia-70m-centrado/README.md`](docs/resultados/pythia-70m-centrado/README.md).
+
+**Fase 3 — Mitigación.** Versión reducida en CPU (≈ 45 min; comandos en
+[`docs/resultados/mitigacion-pythia-70m-cpu/README.md`](docs/resultados/mitigacion-pythia-70m-cpu/README.md)):
+
+```bash
+for v in baseline entropy_reg entropy_reg_l10 early_stopping; do
+  python scripts/train.py --config configs/today/train_${v}_cpu.yaml
+done
+```
+
+Diseño completo en GPU (configs para Pythia-70M y, con sufijo `_160m`, Pythia-160M):
 
 ```bash
 sbatch scripts/slurm/train_baseline.sh configs/train_baseline.yaml
