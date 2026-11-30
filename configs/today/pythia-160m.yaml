@@ -1,0 +1,11 @@
+# Resultados en CPU con Pythia-160M (12 bloques), misma configuración que los de Pythia-70M (#42).
+extends: ../models/pythia-160m.yaml
+data:
+  num_prompts: 512
+metrics:
+  compute: [prompt_entropy, effective_rank, effective_rank_centered, curvature, dataset_entropy,
+            dataset_effective_rank, infonce, lidar, dime]
+runtime:
+  device: cpu
+output:
+  dir: results/today/pythia-160m

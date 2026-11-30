@@ -1,0 +1,9 @@
+extends: ../probe.yaml
+model:
+  name: EleutherAI/pythia-160m
+runtime:
+  device: cpu
+probe_data:
+  num_examples: 8000
+output:
+  dir: results/today/pythia-160m/probe
